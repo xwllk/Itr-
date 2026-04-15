@@ -245,6 +245,81 @@ GET /zoos/ID/animals：列出某个指定动物园的所有动物
 DELETE /zoos/ID/animals/ID：删除某个指定动物园的指定动物
 ```
 
+#### 租户级与平台级 API 设计规范
+
+**租户级 URI 设计**：
+
+- 存在版本段时，租户 ID 放在版本段后面；不存在版本段时，租户 ID 放在版本段位置
+- Controller 方法中需通过 `@PathVariable` 获取租户 ID 参数
+- 平台级 API 操作多租户时，在参数中传递租户 ID 即可，不在 URI 中区分
+
+**示例代码**：
+
+```java
+// 租户级例子
+@Api(tags = SwaggerApiConfig.USER)
+@RestController("userController.v1")
+@RequestMapping("/v1/{organizationId}/users")
+public class UserController extends UShareController {
+    
+    @Autowired
+    private IUserService userService;
+    
+    @Permission(level = ResourceLevel.ORGANIZATION)
+    @ApiOperation(value = "租户级 - 用户查询")
+    @GetMapping
+    public R<Page<UserVO>> listUser(@PathVariable("organizationId") Long tenantId, 
+                                    UserVO params,
+                                    @SortDefault(value = User.FIELD_ID) PageRequest pageRequest) {
+        params.setTenantId(tenantId);
+        return Results.success(userRepository.selectAllocateUsers(params, pageRequest));
+    }
+}
+
+// 平台级例子
+@Api(tags = SwaggerApiConfig.SITE_USER)
+@RestController("userSiteController.v1")
+@RequestMapping("/v1/users")
+public class UserSiteController extends UShareController {
+    
+    @Autowired
+    private IUserService userService;
+    
+    @Permission(level = ResourceLevel.ORGANIZATION)
+    @ApiOperation(value = "平台级 - 用户查询")
+    @GetMapping
+    public R<Page<UserVO>> listUser(@RequestParam Long tenantId, 
+                                    UserVO params,
+                                    @SortDefault(value = User.FIELD_ID) PageRequest pageRequest) {
+        params.setTenantId(tenantId);
+        return Results.success(userRepository.selectAllocateUsers(params, pageRequest));
+    }
+}
+```
+
+**平台级、租户级 API 类名规范**：
+
+- 租户级 API 类名：`UserController.java`
+- 平台级 API 类名：`UserSiteController.java`
+
+**注意**：一个功能的 API 如果没有同时存在平台级和租户级的 API，可以不进行区分
+
+**@Permission 注解说明**：
+
+| 参数 | 说明 |
+|------|------|
+| code | 权限编码，默认取方法名称 |
+| level | 接口层级，`ResourceLevel.SITE`(平台级)、`ResourceLevel.ORGANIZATION`(租户级) |
+| permissionLogin | 是否登录可访问，设置为 true 时，只要用户登录就能访问，默认 false |
+| permissionPublic | 是否公开接口，设置为 true 时，不需要登录就能访问，默认 false |
+| permissionWithin | 是否内部接口，设置为 true 时，只允许服务内部调用，默认 false |
+| tags | 权限标签 |
+
+**权限标签设计自检**：
+1. 哪些能是 public 的：比如登录、注册页面获取验证码
+2. 哪些能是 login 的：比如查询导航栏菜单、公告、个人中心信息等
+3. 哪些租户级会用全局：主要针对查询功能，比如租户需要查全局币种，平台也要查，这是两个 controller，可调用同一个查询方法，服务端代码实现复用
+
 ### 2.2 Service 层编程模板
 
 **AI 生成 Service 时的标准模式**：
