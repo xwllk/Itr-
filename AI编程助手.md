@@ -105,8 +105,8 @@ return R.fail(错误码，"错误信息");
 
 **服务命名**：
 - 新微服务骨架以提供的 gen 工具为准
-- 服务名称统一格式：`chery-legend-{module}`，其中 `{module}` 为服务名称
-- 示例：`chery-legend-marketing`、`chery-legend-community`
+- 服务名称统一格式：`chery-dmp-{module}`，其中 `{module}` 为服务名称
+- 示例：`chery-dmp-marketing`、`chery-dmp-community`
 
 **业务模块与包命名**：
 - 微服务模块命名：`module-api`、`module-biz`、`module-test`、`module-manager`（或三方系统名称）
