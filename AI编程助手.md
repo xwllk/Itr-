@@ -125,7 +125,7 @@ return R.fail(错误码，"错误信息");
 ### 2.0 强制约定
 
 - **用户信息**：需要当前登录用户信息时，必须从 **`com.chery.cherycloud.core.secure.utils.AuthUtil`** 工具类获取，禁止从请求参数、Header、Cookie、Session 等其它途径解析。
-- **常用方法**（以该工具类实际 API 为准）：如 `AuthUtil.getUserId()`、`AuthUtil.getUsername()` 等；生成代码时使用该工具类已有方法，不得臆造。
+- **常用方法**（以该工具类实际 API 为准）：如 `AuthUtil.getUserId()`、`AuthUtil.getUserName()` 等；生成代码时使用该工具类已有方法，不得臆造。
 - **数据源切换**：如当前服务支持多租户，Controller 必须使用 @TenantDS
 
 ### 2.1 Controller 层编程模板
@@ -145,7 +145,7 @@ public class XxxController extends UShareController {
     
     @Autowired
     private XxxWrapper xxxWrapper;  // 如果需要对象转换
-    // 当前用户：见 2.0 约定，使用 AuthUtil.getUserId() / AuthUtil.getUsername() 等
+    // 当前用户：见 2.0 约定，使用 AuthUtil.getUserId() / AuthUtil.getUserName() 等
     
     // 查询单个资源（使用路径变量传递 ID）
     // RESTful 示例：GET /v1/xxx/{id}
