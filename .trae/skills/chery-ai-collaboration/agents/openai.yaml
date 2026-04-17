@@ -1,0 +1,7 @@
+interface:
+  display_name: "Chery AI Collaboration"
+  short_description: "Generate docs and Java microservice code under Chery rules"
+  default_prompt: "Use $chery-ai-collaboration to follow the Chery collaboration workflow and coding standards for this task."
+
+policy:
+  allow_implicit_invocation: true

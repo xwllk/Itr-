@@ -1,0 +1,7 @@
+interface:
+  display_name: "Chery Java Codegen"
+  short_description: "Generate Chery Java microservice code"
+  default_prompt: "Use $chery-java-codegen to generate or update Chery Java microservice code from design documents."
+
+policy:
+  allow_implicit_invocation: true

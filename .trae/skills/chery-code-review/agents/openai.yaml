@@ -1,0 +1,7 @@
+interface:
+  display_name: "Chery Code Review"
+  short_description: "Review Chery code against repository standards"
+  default_prompt: "Use $chery-code-review to review Chery microservice code and design artifacts against the repository standards."
+
+policy:
+  allow_implicit_invocation: true

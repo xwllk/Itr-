@@ -1,0 +1,7 @@
+interface:
+  display_name: "Chery Module Detailed Design"
+  short_description: "Draft Chery module detailed design docs"
+  default_prompt: "Use $chery-module-detailed-design to draft or update a Chery module detailed design document."
+
+policy:
+  allow_implicit_invocation: true

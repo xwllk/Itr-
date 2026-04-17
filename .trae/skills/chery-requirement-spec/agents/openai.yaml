@@ -1,0 +1,7 @@
+interface:
+  display_name: "Chery Requirement Spec"
+  short_description: "Draft Chery requirement specification documents"
+  default_prompt: "Use $chery-requirement-spec to draft or update a Chery requirement specification document."
+
+policy:
+  allow_implicit_invocation: true

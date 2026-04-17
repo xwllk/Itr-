@@ -1,0 +1,7 @@
+interface:
+  display_name: "Chery Module Test Cases"
+  short_description: "Draft Chery module test case documents"
+  default_prompt: "Use $chery-module-test-cases to draft or update a Chery module test case document."
+
+policy:
+  allow_implicit_invocation: true
