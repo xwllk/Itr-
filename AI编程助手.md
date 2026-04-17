@@ -63,10 +63,10 @@ Swagger: 3.0
 ```
 
 **工具工程（必须使用其已有类，禁止重复实现）**：
-- **chery-dmp-tool**、**chery-dmp-tds-tool** 是两个独立的工具工程（非仅依赖名）。生成或修改代码时，必须优先使用这两个工程里已有的类和方法，提高复用、避免重复写相同逻辑、便于维护；若需工具方法或通用逻辑，先考虑从这两个工程中引用，不得在业务项目中再实现一份等价逻辑。
-- **AI 须先了解可复用类**：生成代码前，先查《编程规范.md》中的 **1.3 工具工程常用类/包速查**；若工作区能打开 chery-dmp-tool、chery-dmp-tds-tool 源码，应在对应包下搜索是否已有可用的类或方法，再编写业务代码，避免重复造轮子。
+- **chery-dmp-core**、**chery-dmp-tds-core** 是两个独立的工具工程（非仅依赖名）。生成或修改代码时，必须优先使用这两个工程里已有的类和方法，提高复用、避免重复写相同逻辑、便于维护；若需工具方法或通用逻辑，先考虑从这两个工程中引用，不得在业务项目中再实现一份等价逻辑。
+- **AI 须先了解可复用类**：生成代码前，先查《编程规范.md》中的 **1.3 工具工程常用类/包速查**；若工作区能打开 chery-dmp-core、chery-dmp-tds-core 源码，应在对应包下搜索是否已有可用的类或方法，再编写业务代码，避免重复造轮子。
 
-**工具工程常用类速查（chery-dmp-tool，详见《编程规范.md》1.3）**：`UShareController`、`R`(com.chery.cherycloud.core.tool.api)、`AuthUtil`(com.chery.cherycloud.core.secure.utils)、`ServiceException`(com.chery.cherycloud.core.log.exception)、`UShareService`/`UShareServiceImpl`、`UShareMapper`、`BaseEntity`/`TenantEntity`、`BaseEntityWrapper`、`UShareCustomConstant.FEIGN_PREFIX`；chery-dmp-tds-tool 内为 TDS 专用工具与封装，按需查找。
+**工具工程常用类速查（chery-dmp-core，详见《编程规范.md》1.3）**：`UShareController`、`R`(com.chery.cherycloud.core.tool.api)、`AuthUtil`(com.chery.cherycloud.core.secure.utils)、`ServiceException`(com.chery.cherycloud.core.log.exception)、`UShareService`/`UShareServiceImpl`、`UShareMapper`、`BaseEntity`/`TenantEntity`、`BaseEntityWrapper`；chery-dmp-tds-core 内为 TDS 专用工具与封装，按需查找。
 
 **核心依赖类必须继承**：
 ```java
@@ -126,6 +126,7 @@ return R.fail(错误码，"错误信息");
 
 - **用户信息**：需要当前登录用户信息时，必须从 **`com.chery.cherycloud.core.secure.utils.AuthUtil`** 工具类获取，禁止从请求参数、Header、Cookie、Session 等其它途径解析。
 - **常用方法**（以该工具类实际 API 为准）：如 `AuthUtil.getUserId()`、`AuthUtil.getUsername()` 等；生成代码时使用该工具类已有方法，不得臆造。
+- **URL规范**：URL接口地址必须遵守 RESTful 规范
 - **数据源切换**：如当前服务支持多租户，Controller 必须使用 @TenantDS
 
 ### 2.1 Controller 层编程模板
@@ -136,7 +137,7 @@ return R.fail(错误码，"错误信息");
 import com.chery.cherycloud.core.boot.ctrl.UShareController;
 
 @RestController
-@RequestMapping("/模块名")  // 只写模块名，服务名由网关处理；URL 必须为常量字面量，禁止使用变量或动态拼接
+@RequestMapping("/v1/模块名")  // 只写模块名，服务名由网关处理
 @Tag(name = "业务名称", description = "功能描述")
 public class XxxController extends UShareController {
     
@@ -157,8 +158,8 @@ public class XxxController extends UShareController {
     }
     
     // 分页查询，XxxPageReq 继承 com.chery.cherycloud.core.mp.support.Query
-    // RESTful 示例：GET /v1/xxx/list
-    @GetMapping("/list")
+    // RESTful 示例：GET /v1/xxx/page
+    @PostMapping("/page")
     @Operation(summary = "分页查询")
     public R<IPage<XxxVO>> page(@RequestBody @Valid XxxPageReq pageReq) {
         Page<XxxEntity> page = new Page<>(pageReq.getCurrent(), pageReq.getSize());
@@ -581,7 +582,7 @@ public interface XxxMapper extends UShareMapper<XxxEntity> {
 ### 3.1 Feign 客户端生成规范
 
 **Feign 客户端命名规范**：I + 功能 + Client，例如：`IUserClient`
-**URL 格式规范**：`/feign/client/{用途}/{接口}`，使用常量 `UShareCustomConstant.FEIGN_PREFIX` 作为统一前缀
+**URL 格式规范**：`/feign/client/{用途}/{接口}`，使用常量 `/feign/client` 作为统一前缀
 
 **⚠️ 重要约束条件**：
 - **禁止使用 Map 作为 Feign 接口的输入输出参数**
@@ -603,19 +604,19 @@ public interface IXxxClient {
     /**
      * 创建资源
      */
-    @PostMapping(value = UShareCustomConstant.FEIGN_PREFIX + "/xxx/create")
+    @PostMapping(value = "/feign/client/xxx")
     R<XxxRespDTO> createXxx(@RequestBody @Valid XxxReqDTO request);
     
     /**
      * 获取详情
      */
-    @GetMapping(value = UShareCustomConstant.FEIGN_PREFIX + "/xxx/detail")
+    @GetMapping(value = "/feign/client/xxx/detail")
     R<XxxRespDTO> getXxxDetail(@RequestParam("id") Long id);
     
     /**
      * 分页查询
      */
-    @GetMapping(value = UShareCustomConstant.FEIGN_PREFIX + "/xxx/page")
+    @GetMapping(value = "/feign/client/xxx/page")
     R<IPage<XxxRespDTO>> pageXxx(xxxPageReqDTO request);
 }
 ```
