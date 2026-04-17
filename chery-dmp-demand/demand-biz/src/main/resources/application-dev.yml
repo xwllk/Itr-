@@ -1,0 +1,10 @@
+#服务器端口
+server:
+  port: 8081
+
+#数据源配置
+spring:
+  datasource:
+    url: jdbc:mysql://192.168.2.19:3306/by_work_order_pro?characterEncoding=UTF-8&zeroDateTimeBehavior=convertToNull
+    username: by_work_order
+    password: Gtfmjy7DHhdzFnbN

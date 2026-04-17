@@ -1,0 +1,36 @@
+{{- if .Values.chery_dmp_demand.enable }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "chery-dmp-demand.serviceName" . }}
+  labels:
+    app: {{ include "chery-dmp-demand.fullname" . }}
+    chart: "{{ .Chart.Name }}-{{ .Chart.Version }}"
+    release: "{{ .Release.Name }}"
+    heritage: "{{ .Release.Service }}"
+spec:
+  type: {{ .Values.chery_dmp_demand.service.type | default "ClusterIP" }}
+  ports:
+  - name: port0
+    port: {{ .Values.chery_dmp_demand.service.port | default 6186 }}
+    targetPort: {{ .Values.chery_dmp_demand.service.port | default 8080 }}
+    {{- if eq .Values.chery_dmp_demand.service.type "NodePort" }}
+    nodePort: {{ .Values.chery_dmp_demand.service.nodePort }}
+    {{- end }}
+
+    # --- 新增：条件渲染 Debug 端口 ---
+  {{- if .Values.chery_dmp_demand.service.debug_service.enable }}
+  - name: debug
+    port: {{ .Values.chery_dmp_demand.service.debug_service.debug_port }}
+    targetPort: {{ .Values.chery_dmp_demand.service.debug_service.debug_port }}
+
+    {{- if eq .Values.chery_dmp_demand.service.type "NodePort" }}
+    {{- if .Values.chery_dmp_demand.service.debug_service.debug_nodePort }}
+    nodePort: {{ .Values.chery_dmp_demand.service.debug_service.debug_nodePort }}
+    {{- end }}
+    {{- end }}
+  {{- end }}
+
+  selector:
+    app: {{ include "chery-dmp-demand.fullname" . }}
+{{- end }}

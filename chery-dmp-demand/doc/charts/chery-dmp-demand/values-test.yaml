@@ -1,0 +1,65 @@
+global:
+  AIPE_SECURITY_SERVER_HOST: yq01-kg-qa-kgaas-test.yq01
+  dataRootDir: /data/mpks/applogs
+  LANG: en_US.UTF-8
+  LC_ALL: en_US.UTF-8
+  LC_CTYPE: en_US.UTF-8
+  LANGUAGE: en_US:en
+  TZ: Asia/Shanghai
+  SPRING_PROFILES_ACTIVE: test
+  JAVA_OPTS: "-Dfile.encoding=UTF8 -Dsun.jnu.encoding=UTF8 -Duser.timezone=GMT+08"
+
+  service:
+    causal_extract: causal-extract:8400
+    causal_normalize: causal-normalize:8410
+
+chery_dmp_demand:
+  name: chery-dmp-demand
+  enable: true
+  replicas: 1
+  image: harbor.tianhecloud.com:54616/chery-dmp-repo/chery-dmp-demand
+  imageTag: $NEW_TAG
+  imagePullSecrets:
+    - name: docker-hub-local
+  nodeSelector: {}
+  livenessProbe:
+    timeoutSeconds: 15
+    initialDelaySeconds: 60
+    enabled: true
+    content:
+      httpGet:
+        path: /actuator/health/liveness
+        port: 8081
+        scheme: HTTP
+    periodSeconds: 30
+    successThreshold: 1
+    failureThreshold: 30
+  readinessProbe:
+    timeoutSeconds: 15
+    initialDelaySeconds: 60
+    enabled: true
+    content:
+      httpGet:
+        path: /actuator/health/readiness
+        port: 8081
+        scheme: HTTP
+    periodSeconds: 30
+    successThreshold: 1
+    failureThreshold: 30
+  resources:
+    requests:
+      cpu: "0.25"        # 请求 0.25 核 CPU
+      memory: "512Mi"   # 请求 512Mi 内存 (JVM 启动需要的基础内存)
+    limits:
+      cpu: "1"       # 限制最大使用 0.5核 CPU
+      memory: "2Gi"   # 限制最大使用 6Gi 内存 (必须大于 -Xmx5g，预留空间给堆外内存/Native Memory)
+  service:
+    type: ClusterIP
+    port: 8081
+    #调试端口配置 (嵌套在 service，上面的type为NodePort，下面的nodePort也的设置)
+    debug_service:
+      enable: false       # 开关：true 开启，false 关闭,测试，生产环境一定要关闭
+      debug_port: 58081    # 调试端口号 (Service port 和 targetPort)
+  podAnnotations: {}
+  SPRING_PROFILES_ACTIVE:
+  JAVA_OPTS:
