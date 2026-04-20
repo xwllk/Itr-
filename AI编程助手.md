@@ -557,6 +557,7 @@ public class XxxEntity extends BaseEntity{
 ```java
 import com.chery.cherycloud.core.mp.mapper.UShareMapper;
 
+
 @Mapper
 public interface XxxMapper extends UShareMapper<XxxEntity> {
     
