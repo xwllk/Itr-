@@ -581,7 +581,7 @@ public interface XxxMapper extends UShareMapper<XxxEntity> {
 ### 3.1 Feign 客户端生成规范
 
 **Feign 客户端命名规范**：I + 功能 + Client，例如：`IUserClient`
-**URL 格式规范**：`/feign/client/{用途}/{接口}`，使用常量 `UShareCustomConstant.FEIGN_PREFIX` 作为统一前缀
+**URL 格式规范**：`/feign/client/{用途}/{接口}`，使用常量 `/feign/client` 作为统一前缀
 
 **⚠️ 重要约束条件**：
 - **禁止使用 Map 作为 Feign 接口的输入输出参数**
@@ -603,19 +603,19 @@ public interface IXxxClient {
     /**
      * 创建资源
      */
-    @PostMapping(value = UShareCustomConstant.FEIGN_PREFIX + "/xxx/create")
+    @PostMapping(value = "/feign/client/xxx")
     R<XxxRespDTO> createXxx(@RequestBody @Valid XxxReqDTO request);
     
     /**
      * 获取详情
      */
-    @GetMapping(value = UShareCustomConstant.FEIGN_PREFIX + "/xxx/detail")
+    @GetMapping(value = "/feign/client/xxx/detail")
     R<XxxRespDTO> getXxxDetail(@RequestParam("id") Long id);
     
     /**
      * 分页查询
      */
-    @GetMapping(value = UShareCustomConstant.FEIGN_PREFIX + "/xxx/page")
+    @GetMapping(value = "/feign/client/xxx/page")
     R<IPage<XxxRespDTO>> pageXxx(xxxPageReqDTO request);
 }
 ```
