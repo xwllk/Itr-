@@ -27,7 +27,6 @@ package com.chery.cherycloud.demand.mapper;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.chery.cherycloud.core.mp.mapper.UShareMapper;
-
 import com.chery.cherycloud.demand.model.entity.User;
 import com.chery.cherycloud.demand.model.query.UserQuery;
 import com.chery.cherycloud.demand.model.result.UserQueryResult;
