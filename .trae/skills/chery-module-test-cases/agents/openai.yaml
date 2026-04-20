@@ -1,7 +1,7 @@
 interface:
-  display_name: "Chery Module Test Cases"
-  short_description: "Draft Chery module test case documents"
-  default_prompt: "Use $chery-module-test-cases to draft or update a Chery module test case document."
+  display_name: "Chery 模块测试用例"
+  short_description: "生成模块测试用例文档"
+  default_prompt: "使用 $chery-module-test-cases 根据详细设计和代码生成或更新模块测试用例文档。"
 
 policy:
   allow_implicit_invocation: true

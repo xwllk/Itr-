@@ -1,7 +1,7 @@
 interface:
-  display_name: "Chery Module Detailed Design"
-  short_description: "Draft Chery module detailed design docs"
-  default_prompt: "Use $chery-module-detailed-design to draft or update a Chery module detailed design document."
+  display_name: "Chery 模块详细设计"
+  short_description: "生成模块详细设计文档"
+  default_prompt: "使用 $chery-module-detailed-design 根据需求规格和架构设计生成或更新模块详细设计文档。"
 
 policy:
   allow_implicit_invocation: true

@@ -1,7 +1,7 @@
 interface:
-  display_name: "Chery AI Collaboration"
-  short_description: "Generate docs and Java microservice code under Chery rules"
-  default_prompt: "Use $chery-ai-collaboration to follow the Chery collaboration workflow and coding standards for this task."
+  display_name: "Chery AI 协作总入口"
+  short_description: "按奇瑞协作流程装配阶段规范"
+  default_prompt: "使用 $chery-ai-collaboration 识别当前阶段，并按奇瑞规范生成文档、代码或审查结果。"
 
 policy:
   allow_implicit_invocation: true

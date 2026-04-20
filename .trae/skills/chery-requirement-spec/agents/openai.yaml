@@ -1,7 +1,7 @@
 interface:
-  display_name: "Chery Requirement Spec"
-  short_description: "Draft Chery requirement specification documents"
-  default_prompt: "Use $chery-requirement-spec to draft or update a Chery requirement specification document."
+  display_name: "Chery 需求规格"
+  short_description: "生成服务级或模块级需求规格"
+  default_prompt: "使用 $chery-requirement-spec 根据产品需求生成或更新奇瑞项目的需求规格文档。"
 
 policy:
   allow_implicit_invocation: true

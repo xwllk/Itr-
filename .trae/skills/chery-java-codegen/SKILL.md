@@ -1,38 +1,37 @@
 ---
 name: chery-java-codegen
-description: Generate or update Chery Spring Boot 3.2.12 and MyBatis-Plus 3.5.8 microservice code from detailed design. Use when Codex needs to produce Controller, Service, Mapper, Entity, DTO, VO, Query, Result, Wrapper, Feign, SQL, and unit tests that must follow AI编程助手.md, 编程规范.md, 数据库规范.md, and RESTAPI规约.md.
+description: 根据奇瑞项目的详细设计生成或更新 Spring Boot 3.2.12、MyBatis-Plus 3.5.8 微服务代码。用于产出 Controller、Service、Mapper、Entity、DTO、VO、Query、Result、Wrapper、Feign、SQL 与单元测试，并遵守奇瑞仓库中的编码、数据库和 API 规范。
 ---
 
 # Chery Java Codegen
 
-Generate Chery microservice code that matches the design documents and the repository's Java, database, and API rules.
+## 先读
 
-## Read First
+- [code-standards](../../../.shared/chery-ai-collaboration/references/code-standards.md)
+- 涉及库表时读 [database-standards](../../../.shared/chery-ai-collaboration/references/database-standards.md)
+- 涉及接口时读 [api-standards](../../../.shared/chery-ai-collaboration/references/api-standards.md)
+- 涉及依赖或技术版本时读 [tech-stack](../../../.shared/chery-ai-collaboration/references/tech-stack.md)
+- 先读对应模块的详细设计文档
 
-- Read `../chery-ai-collaboration/references/code-standards.md`.
-- Read `../chery-ai-collaboration/references/database-standards.md` when schema or SQL is involved.
-- Read `../chery-ai-collaboration/references/api-standards.md` when web APIs or Feign APIs are involved.
-- Read the matching detailed design document before generating code.
-- Search the workspace and shared tool projects for reusable base classes and utilities first.
+## 输出要求
 
-## Required Output
+- 按详细设计中的代码清单逐项生成文件
+- 优先复用 `UShareController`、`R`、`AuthUtil`、`ServiceException`、`UShareService`、`UShareServiceImpl`、`UShareMapper`、`BaseEntity`、`TenantEntity`、`BaseEntityWrapper`
+- 遵守 DTO、VO、Query、Result、Wrapper、Feign 命名约定
+- SQL 放在 mapper XML
+- 默认同步补齐单元测试
 
-- Generate files listed by the detailed design.
-- Reuse `UShareController`, `R`, `AuthUtil`, `ServiceException`, `UShareService`, `UShareServiceImpl`, `UShareMapper`, `BaseEntity`, `TenantEntity`, and `BaseEntityWrapper` where applicable.
-- Follow DTO, VO, Query, Result, Wrapper, and Feign naming rules.
-- Keep SQL in mapper XML.
-- Add unit tests together with the implementation.
+## 强制规则
 
-## Rules
+- 先搜索现有实现和 `doc/specification/JAVA开发工具类.md`，不要发明已有工具方法。
+- 新增依赖、调整版本或选择组件前，先核对 `doc/tech-stack/back-end.md`。
+- Controller 不能直接返回 Entity。
+- 当前登录用户不能从请求参数、Header、Cookie、Session 推导，必须走 `AuthUtil`。
+- 不要把 SQL 写死在 Java 代码里。
+- 详细设计缺失关键行为时，要先指出缺口再做最小假设。
 
-- Do not invent existing shared-tool methods without searching first.
-- Do not return Entity directly from controllers.
-- Do not read current-user identity from request parameters or headers when `AuthUtil` should supply it.
-- Do not hardcode database SQL into Java classes.
-- Call out missing design inputs before guessing critical behavior.
+## 完成检查
 
-## Completion Check
-
-- Code structure matches the detailed design.
-- API, database, naming, and exception rules are satisfied.
-- Unit tests are included or explicitly justified if omitted.
+- 代码结构与详细设计一致。
+- 命名、API、数据库、异常与事务规则都满足。
+- 单元测试已补齐，或已明确说明未补原因与风险。

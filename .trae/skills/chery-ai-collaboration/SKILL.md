@@ -1,49 +1,43 @@
 ---
 name: chery-ai-collaboration
-description: Follow the Chery AI collaboration workflow and Java microservice standards when Codex needs to create or update requirement specs, architecture documents, detailed design documents, test cases, or Spring Boot and MyBatis-Plus microservice code that must comply with AI协作开发流程指南.md, AI编程助手.md, 编程规范.md, 数据库规范.md, or RESTAPI规约.md.
+description: 在奇瑞项目中按协作规范推进需求规格、架构设计、模块详细设计、测试用例、Java 微服务代码生成或代码审查。用于需要遵守 `doc/specification` 下规范文档，并根据当前阶段自动装配 workflow、code、database、api 规则的场景。
 ---
 
 # Chery AI Collaboration
 
-Use this skill to keep Chery project documents, Java code, database design, and REST APIs aligned with the repository standards. Keep `SKILL.md` concise, then load only the reference file that matches the current stage.
+作为奇瑞 AI 协作总入口使用，先判断任务处于哪个阶段，再按需加载共享规范，避免一次性读取整套长文。
 
-## Quick Start
+## 快速流程
 
-1. Determine the current stage: requirement, architecture, detailed design, test case, code generation, or review.
-2. Read [references/workflow.md](references/workflow.md) before producing anything.
-3. Load only the detailed references needed for the task:
-   - Read [references/code-standards.md](references/code-standards.md) for Java layering, naming, DTO or VO rules, exceptions, tests, and review checks.
-   - Read [references/database-standards.md](references/database-standards.md) for schema, field, index, and SQL constraints.
-   - Read [references/api-standards.md](references/api-standards.md) for URI, tenant or platform API layout, `@Permission`, and OpenAPI comments.
-4. Search the workspace for existing modules, shared utilities, wrappers, mapper XML, and tests before generating new code.
-5. Deliver output with a short compliance check and explicitly call out missing upstream documents or assumptions.
+1. 先判断当前阶段：需求、架构、详细设计、测试、代码生成、代码审查。
+2. 先读 [workflow](../../../.shared/chery-ai-collaboration/references/workflow.md)。
+3. 再按阶段补读：
+   - 代码生成或代码审查：读 [code-standards](../../../.shared/chery-ai-collaboration/references/code-standards.md)
+   - 涉及库表或 SQL：读 [database-standards](../../../.shared/chery-ai-collaboration/references/database-standards.md)
+   - 涉及接口：读 [api-standards](../../../.shared/chery-ai-collaboration/references/api-standards.md)
+   - 涉及依赖版本、框架选型、中间件或前端技术方案：读 [tech-stack](../../../.shared/chery-ai-collaboration/references/tech-stack.md)
+4. 需要输出正式文档时，再打开 `doc/template` 下对应模板。
+5. 落地前检查当前工作区是否已有模块、工具类、Wrapper、Mapper XML、测试与相近设计文档。
+6. 交付时补一段“符合性检查”，说明遵循了哪些规范、哪些前提缺失。
 
-## Mandatory Rules
+## 强制规则
 
-- Treat the repository rule files as the source of truth.
-- Preserve the document chain: product requirement -> requirement spec -> architecture -> detailed design -> code and tests.
-- Keep cross-document names, field definitions, status values, and API semantics consistent.
-- Maintain document version numbers and update records when editing design documents.
-- Generate unit tests together with code unless the user explicitly narrows scope.
-- Reuse existing utility-engineering classes and workspace implementations before writing new helpers.
-- Do not invent framework base classes, utility methods, permission models, or package layouts that should come from shared projects. Search first.
-- Read `AI专用微服务工程结构规范.md` and `开发 - 微服务开发命名规范.md` if they exist in the workspace. The source rules reference them, but they are not included in this repository snapshot.
+- 仓库中的规范文档是第一真相源，不要自己发明流程、模板或命名。
+- 保持交付链路完整：产品需求 -> 需求规格 -> 架构设计 -> 详细设计 -> 测试用例 -> 代码生成 -> 代码审查。
+- 业务对象、字段定义、状态值、接口语义在各阶段保持一致。
+- 修改设计文档时维护版本号和更新记录。
+- 涉及代码时默认同步生成单元测试；如果做不到，要明确说明原因。
+- 生成代码前先搜索现有实现和工具能力，禁止重复造轮子。
+- 规范提到但仓库缺失的文件要显式说明，不要假装已经阅读过。
 
-## Working Sequence
+## 根文档入口
 
-1. Confirm the task stage and required output filename.
-2. Read only the reference files needed for that stage.
-3. Inspect existing workspace code or documents for reuse and naming alignment.
-4. Produce or update the deliverable.
-5. Run a self-check against workflow, coding, database, and API rules that apply.
-6. State any gaps, especially missing upstream documents that were referenced but unavailable.
-
-## Root Sources
-
-Use the bundled references first, then open these repository files when exact wording or deeper examples are needed:
-
-- `../../../AI协作开发流程指南.md`
-- `../../../AI编程助手.md`
-- `../../../编程规范.md`
-- `../../../数据库规范.md`
-- `../../../RESTAPI规约.md`
+- `../../../doc/specification/AI协作开发流程指南.md`
+- `../../../doc/specification/AI编程助手.md`
+- `../../../doc/specification/编程规范.md`
+- `../../../doc/specification/数据库规范.md`
+- `../../../doc/specification/RESTAPI规约.md`
+- `../../../doc/specification/JAVA开发工具类.md`
+- `../../../doc/specification/开发 - 微服务开发命名规范.md`
+- `../../../doc/tech-stack/back-end.md`
+- `../../../doc/tech-stack/fore-end.md`

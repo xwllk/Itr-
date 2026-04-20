@@ -1,41 +1,41 @@
 ---
 name: chery-requirement-spec
-description: Create or update Chery service-level and module-level requirement specification documents (`xxx服务 - 需求规格.md`, `xxx模块 - 需求规格.md`) from product requirements under the AI collaboration flow. Use when Codex needs to extract business objects, feature lists, business rules, business flows, and state changes before architecture or detailed design.
+description: 生成或更新奇瑞项目的服务级、模块级需求规格文档。用于把产品需求整理为 `xxx服务 - 需求规格.md` 或 `xxx模块 - 需求规格.md`，并保持业务对象、功能清单、业务规则、流程和状态定义可供后续架构与详细设计直接复用。
 ---
 
 # Chery Requirement Spec
 
-Draft requirement specifications that can be handed downstream to architecture or module design without renaming core objects later.
+## 先读
 
-## Read First
+- [workflow](../../../.shared/chery-ai-collaboration/references/workflow.md)
+- `../../../doc/specification/AI协作开发流程指南.md`
+- 服务级模板：`../../../doc/template/${微服务名}服务 - 需求规格模板.md`
+- 模块级模板：`../../../doc/template/${模块名}模块 - 需求规格模版.md`
 
-- Read `../chery-ai-collaboration/references/workflow.md`.
-- Read `../../../AI协作开发流程指南.md`.
-- Read `../../../数据库规范.md` if the requirement already defines important business objects or states.
+## 输出约定
 
-## Choose The Output
+- 服务级输出：`xxx服务 - 需求规格.md`
+- 模块级输出：`xxx模块 - 需求规格.md`
+- 文件名必须与业务对象和范围保持一致
 
-- Use `xxx服务 - 需求规格.md` for service-level scope.
-- Use `xxx模块 - 需求规格.md` for module-level scope.
-- Keep the filename aligned with the Chinese naming pattern from the workflow guide.
+## 必须覆盖
 
-## Required Content
+- 业务对象定义
+- 功能清单与范围边界
+- 业务规则
+- 主业务流程
+- 状态流转
+- 外部依赖、前提和假设
 
-- Define business objects and their meanings.
-- List functions and business rules in a way that can be traced later.
-- Describe the business flow clearly.
-- Describe status or lifecycle changes when the domain has states.
-- Record assumptions, open questions, and external dependencies when inputs are incomplete.
+## 规则
 
-## Rules
+- 名称一旦在需求规格中确定，后续架构和详细设计应直接复用。
+- 停留在需求层，不提前下沉到 Controller、Service、数据库表实现细节，除非用户明确要求。
+- 输入缺失时写清假设、待确认项和风险。
+- 维护版本号与更新记录。
 
-- Keep names stable so architecture and detailed design can reuse them directly.
-- Stay at requirement level. Do not jump into Controller, Service, table, or class details unless the requirement explicitly needs them.
-- Maintain document versioning and update records.
-- If the product requirement is incomplete, state assumptions explicitly instead of hiding gaps.
+## 完成检查
 
-## Completion Check
-
-- A downstream architect can continue without re-asking the basic scope.
-- Core objects, states, and rules are named consistently.
-- The filename matches the service-level or module-level requirement pattern.
+- 架构设计人员不需要重新追问基础业务边界。
+- 核心对象、状态、规则命名稳定且一致。
+- 文件名符合服务级或模块级规范。

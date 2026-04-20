@@ -1,7 +1,7 @@
 interface:
-  display_name: "Chery Code Review"
-  short_description: "Review Chery code against repository standards"
-  default_prompt: "Use $chery-code-review to review Chery microservice code and design artifacts against the repository standards."
+  display_name: "Chery 代码审查"
+  short_description: "按奇瑞规范审查代码与设计"
+  default_prompt: "使用 $chery-code-review 按奇瑞协作流程和规范审查代码、设计和测试产物。"
 
 policy:
   allow_implicit_invocation: true

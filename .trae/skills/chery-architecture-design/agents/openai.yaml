@@ -1,7 +1,7 @@
 interface:
-  display_name: "Chery Architecture Design"
-  short_description: "Draft Chery service architecture design docs"
-  default_prompt: "Use $chery-architecture-design to draft or update a Chery service architecture design document."
+  display_name: "Chery 架构设计"
+  short_description: "生成服务架构设计文档"
+  default_prompt: "使用 $chery-architecture-design 根据需求规格生成或更新奇瑞项目的服务架构设计文档。"
 
 policy:
   allow_implicit_invocation: true
