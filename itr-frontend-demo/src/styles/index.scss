@@ -1,0 +1,59 @@
+:root {
+  color-scheme: light;
+  font-family:
+    'Segoe UI',
+    'PingFang SC',
+    'Microsoft YaHei',
+    sans-serif;
+  color: #14213d;
+  background: #f4f7fb;
+  line-height: 1.5;
+  font-weight: 400;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  min-width: 320px;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+a {
+  color: inherit;
+}
+
+.glass-card {
+  border-radius: 24px !important;
+  box-shadow: 0 18px 46px rgba(19, 42, 73, 0.08) !important;
+}
+
+.glass-card .ant-card-head {
+  min-height: auto;
+  padding: 18px 20px 0;
+  border-bottom: 0;
+}
+
+.glass-card .ant-card-head-title {
+  color: #14213d;
+  font-size: 17px;
+  font-weight: 700;
+}
