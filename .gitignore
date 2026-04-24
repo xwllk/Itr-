@@ -1,1 +1,4 @@
 /.idea/
+/itr-frontend-demo/node_modules/
+/itr-frontend-demo/dist/
+/chery-dmp-asset/.idea/
