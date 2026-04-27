@@ -17,6 +17,7 @@
 - [database-standards](./.shared/chery-ai-collaboration/references/database-standards.md)
 - [api-standards](./.shared/chery-ai-collaboration/references/api-standards.md)
 - [tech-stack](./.shared/chery-ai-collaboration/references/tech-stack.md)
+- [ui-style](./.shared/chery-ui-style/references/ui-style.md)
 
 ## 可用 Skills
 
@@ -27,6 +28,7 @@
 - `chery-module-test-cases`
 - `chery-java-codegen`
 - `chery-code-review`
+- `chery-ui-style`
 
 Codex 本地 skill 定义位于 `./.codex/skills/`，Trae skill 定义位于 `./.trae/skills/`。
 

@@ -1,0 +1,7 @@
+interface:
+  display_name: "Chery UI 风格规范"
+  short_description: "按奇瑞 UI 规范生成或审查页面样式"
+  default_prompt: "使用 $chery-ui-style 根据奇瑞 UI 规范生成页面、组件、提示词或前端样式约束。"
+
+policy:
+  allow_implicit_invocation: true
