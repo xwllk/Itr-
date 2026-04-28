@@ -5,15 +5,56 @@ export interface DashboardMetric {
   status: 'up' | 'down' | 'steady';
 }
 
+export interface AssetPath {
+  c1: string;
+  c2: string;
+  c3: string;
+}
+
+export interface AssetTreeNode {
+  key: string;
+  title: string;
+  level: 'c1' | 'c2' | 'c3';
+  children?: AssetTreeNode[];
+}
+
+export interface DbSpecificProps {
+  dbType: string;
+  host: string;
+  port: number;
+  database: string;
+  user: string;
+  charset: string;
+}
+
+export interface ApiSpecificProps {
+  apiUrl: string;
+  method: string;
+  authType: string;
+  timeout: number;
+  headers: string;
+}
+
+export interface BiSpecificProps {
+  biPlatform: string;
+  dashboardId: string;
+  workspace: string;
+  refreshInterval: string;
+}
+
 export interface DataSourceItem {
   id: number;
   sourceCode: string;
   sourceName: string;
+  assetPath: AssetPath;
   sourceType: 'db' | 'api' | 'bi';
   connectivityStatus: 0 | 1 | 2;
   lastTestTime: string;
   durationMs: number;
   failReason: string;
+  dbProps?: DbSpecificProps;
+  apiProps?: ApiSpecificProps;
+  biProps?: BiSpecificProps;
 }
 
 export type SampleScalar = string | number | boolean | null;
@@ -28,12 +69,20 @@ export interface SourceFieldOption {
 
 export type DatasetQueryMode = 'db_sql' | 'direct_list';
 
+export interface FieldMapping {
+  originalKey: string;
+  displayTitle: string;
+  originalTitle: string;
+  fieldType: string;
+}
+
 export interface DatasetItem {
   id: number;
   sourceId: number;
   sourceType: DataSourceItem['sourceType'];
   datasetName: string;
   sourceName: string;
+  assetPath: AssetPath;
   queryMode: DatasetQueryMode;
   queryDefinition: string;
   outputType: 'list';
@@ -43,6 +92,7 @@ export interface DatasetItem {
   referenceCount: number;
   sampleCount: number;
   updateTime: string;
+  fieldMappings?: FieldMapping[];
 }
 
 export type ChannelType = 'feishu' | 'mail' | 'sms' | 'portal';
@@ -83,7 +133,9 @@ export interface TemplateItem {
   id: number;
   templateCode: string;
   templateName: string;
+  templateDesc: string;
   templateType: TemplateType;
+  assetCategory: AssetPath | null;
   editorMode: TemplateEditorMode;
   datasetIds: number[];
   datasetCount: number;
@@ -93,6 +145,7 @@ export interface TemplateItem {
   updateTime: string;
   blocks: TemplateBlock[];
   htmlContent: string;
+  hasAttachment?: boolean;
 }
 
 export type TaskTriggerType = 'schedule' | 'event' | 'api';

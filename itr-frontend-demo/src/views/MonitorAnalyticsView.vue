@@ -455,13 +455,13 @@ function openLaneDrawer(lane: MonitorLane) {
           </div>
         </template>
 
-        <div class="board-summary">
+        <!-- <div class="board-summary">
           <article v-for="card in pushBoardCards" :key="card.label" class="board-summary__item">
             <span>{{ card.label }}</span>
             <strong>{{ card.value }}</strong>
             <p>{{ card.note }}</p>
           </article>
-        </div>
+        </div> -->
 
         <TrendChart :series="trendSeries" />
 

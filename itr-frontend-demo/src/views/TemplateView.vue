@@ -23,11 +23,13 @@ import {
   RocketOutlined,
   UnorderedListOutlined
 } from '@ant-design/icons-vue';
-import { computed, nextTick, ref, type Component } from 'vue';
+import { computed, nextTick, ref, watch, type Component } from 'vue';
 import { message, Modal } from 'ant-design-vue';
+import { useRouter } from 'vue-router';
 
 import StatusTag from '@/components/StatusTag.vue';
 import {
+  assetTreeNodes,
   dataSourceFieldCatalog,
   dataSourceSampleRows,
   datasets,
@@ -35,6 +37,8 @@ import {
   templates as templateSeed
 } from '@/mock/data';
 import type {
+  AssetPath,
+  AssetTreeNode,
   DatasetItem,
   SampleRow,
   TemplateBlock,
@@ -51,8 +55,13 @@ interface TemplateProfile {
   id: number;
   templateName: string;
   templateCode: string;
+  templateDesc: string;
+  assetCategoryLabel: string;
+  templateType: string;
   businessDomain: string;
   deliveryType: string;
+  assetLabels: string[];
+  assetScopeKeys: string[];
   datasetNames: string[];
   sourceNames: string[];
   referenceTaskCount: number;
@@ -73,10 +82,48 @@ interface CapabilityCard {
   icon: Component;
 }
 
+interface EditorDatasetTreeNode {
+  key: string;
+  title: string;
+  children?: EditorDatasetTreeNode[];
+  dataset?: DatasetItem;
+}
+
+interface AssetCategoryTreeOption {
+  title: string;
+  value: string;
+  key: string;
+  selectable: boolean;
+  disabled: boolean;
+  children?: AssetCategoryTreeOption[];
+}
+
 interface AiAssistForm {
   designImageUrl: string;
   promptText: string;
   maxRound: number;
+}
+
+interface LibraryTreeNode extends AssetTreeNode {
+  datasetCount?: number;
+  statusText?: string;
+  children?: LibraryTreeNode[];
+}
+
+type EditorSidebarMode = 'ai' | 'binding';
+type EditorCanvasMode = 'desktop' | 'mobile' | 'raw';
+
+type EditorStepKey = 'base' | 'template' | 'preview';
+
+interface EditorTempDraftPayload {
+  savedAt: string;
+  activeTab: EditorStepKey;
+  form: TemplateItem;
+  previewSampleText: string;
+  aiAssistForm: AiAssistForm;
+  imageSnapshotReady: boolean;
+  aiImagePreviewUrl?: string;
+  aiImageName?: string;
 }
 
 const capabilityCards: CapabilityCard[] = [
@@ -108,6 +155,7 @@ const statusOptions = [
   { label: '已停用', value: 2 },
   { label: '已删除', value: 3 }
 ];
+const router = useRouter();
 
 const filters = ref<FilterState>({
   keyword: ''
@@ -115,25 +163,79 @@ const filters = ref<FilterState>({
 
 const templates = ref(templateSeed.map((item) => cloneTemplate(item)));
 const activeTemplateId = ref<number>(templates.value[0]?.id ?? 0);
-const selectedLibraryKey = ref<string>('all');
+const selectedLibraryKey = ref<string>('');
+const libraryKeyword = ref('');
+const libraryExpandedKeys = ref<string[]>([]);
+const templateListCurrentPage = ref(1);
 const editorOpen = ref(false);
 const editorMode = ref<'create' | 'edit' | 'copy'>('create');
+const editorActiveTab = ref<EditorStepKey>('base');
+const editorTempSavedAt = ref('');
+const editorSidebarMode = ref<EditorSidebarMode>('ai');
+const editorCanvasMode = ref<EditorCanvasMode>('desktop');
 const editorForm = ref<TemplateItem>(createEmptyTemplate());
+const editorAiUploadRef = ref<HTMLInputElement | null>(null);
 const editorRichTextRef = ref<HTMLElement | null>(null);
+const editorMessageTextareaRef = ref<{
+  resizableTextArea?: {
+    textArea?: HTMLTextAreaElement;
+  };
+} | null>(null);
 const editorPreviewRenderRef = ref<HTMLElement | null>(null);
 const editorPreviewSampleText = ref('');
 const editorPreviewHtml = ref('');
 const editorPreviewWarnings = ref<string[]>([]);
 const editorReviewHints = ref<string[]>([]);
 const editorImageSnapshotReady = ref(false);
-const aiAssistForm = ref<AiAssistForm>({
-  designImageUrl: 'https://design.example.com/itr/template-demo.png',
-  promptText: '生成适合 ITR 推送任务的模板页面，突出关键指标、异常明细和处置建议。',
-  maxRound: 3
-});
+const aiAssistImagePreviewUrl = ref('');
+const aiAssistImageName = ref('');
+const aiAssistForm = ref<AiAssistForm>(createDefaultAiAssistForm());
+const EDITOR_TEMP_DRAFT_KEY = 'itr-template-library-create-draft';
+const editorStepOrder: EditorStepKey[] = ['base', 'template', 'preview'];
+const editorStepItems = [
+  {
+    key: 'base',
+    title: '基础数据',
+    description: '模板名称、编码和数据集'
+  },
+  {
+    key: 'template',
+    title: '模板编辑',
+    description: '渲染规则与 HTML 正文'
+  },
+  {
+    key: 'preview',
+    title: '预览校验',
+    description: '样本预览与图片输出'
+  }
+] as const;
+const templateTypeOptions = [
+  { label: '文本消息模板', value: 'rich_text' },
+  { label: '图表卡片模板', value: 'html' }
+] as const;
+
+const attachmentOptions = [
+  { label: '无附件', value: false },
+  { label: '有附件', value: true }
+] as const;
+const templateListPageSize = 6;
 
 function cloneTemplate(item: TemplateItem): TemplateItem {
-  return JSON.parse(JSON.stringify(item)) as TemplateItem;
+  const cloned = JSON.parse(JSON.stringify(item)) as TemplateItem;
+
+  if (typeof cloned.templateDesc !== 'string') {
+    cloned.templateDesc = '';
+  }
+
+  return cloned;
+}
+
+function createDefaultAiAssistForm(): AiAssistForm {
+  return {
+    designImageUrl: 'https://design.example.com/itr/template-demo.png',
+    promptText: '生成适合 ITR 推送任务的模板页面，突出关键指标、异常明细和处置建议。',
+    maxRound: 3
+  };
 }
 
 function createEmptyTemplate(): TemplateItem {
@@ -141,7 +243,9 @@ function createEmptyTemplate(): TemplateItem {
     id: 0,
     templateCode: generateTemplateCode(),
     templateName: '',
-    templateType: 'rich_text',
+    templateDesc: '',
+    templateType: 'html',
+    assetCategory: null,
     editorMode: 'mixed',
     datasetIds: [],
     datasetCount: 0,
@@ -150,7 +254,8 @@ function createEmptyTemplate(): TemplateItem {
     status: 0,
     updateTime: '',
     blocks: [],
-    htmlContent: ''
+    htmlContent: '',
+    hasAttachment: false
   };
 }
 
@@ -171,6 +276,110 @@ function generateTemplateCode(): string {
 
 function getDatasetsByIds(datasetIds: number[]): DatasetItem[] {
   return datasets.filter((item) => datasetIds.includes(item.id));
+}
+
+function buildEditorDatasetTreeNodes(datasetItems: DatasetItem[]): EditorDatasetTreeNode[] {
+  const levelOneMap = new Map<string, { key: string; title: string; children: Map<string, { key: string; title: string; children: Map<string, EditorDatasetTreeNode[]> }> }>();
+
+  datasetItems.forEach((dataset) => {
+    const { c1, c2, c3 } = dataset.assetPath;
+    if (!levelOneMap.has(c1)) {
+      levelOneMap.set(c1, {
+        key: `asset:${c1}`,
+        title: c1,
+        children: new Map()
+      });
+    }
+
+    const levelOne = levelOneMap.get(c1)!;
+    if (!levelOne.children.has(c2)) {
+      levelOne.children.set(c2, {
+        key: `asset:${c1}:${c2}`,
+        title: c2,
+        children: new Map()
+      });
+    }
+
+    const levelTwo = levelOne.children.get(c2)!;
+    if (!levelTwo.children.has(c3)) {
+      levelTwo.children.set(c3, []);
+    }
+
+    levelTwo.children.get(c3)!.push({
+      key: `dataset:${dataset.id}`,
+      title: dataset.datasetName,
+      dataset
+    });
+  });
+
+  return Array.from(levelOneMap.values()).map((levelOne) => ({
+    key: levelOne.key,
+    title: levelOne.title,
+    children: Array.from(levelOne.children.values()).map((levelTwo) => ({
+      key: levelTwo.key,
+      title: levelTwo.title,
+      children: Array.from(levelTwo.children.entries()).map(([levelThreeTitle, leafNodes]) => ({
+        key: `${levelTwo.key}:${levelThreeTitle}`,
+        title: levelThreeTitle,
+        children: leafNodes
+      }))
+    }))
+  }));
+}
+
+function buildAssetScopeKeys(assetPath: AssetPath): string[] {
+  return [
+    `c1:${assetPath.c1}`,
+    `c2:${assetPath.c1}/${assetPath.c2}`,
+    `c3:${assetPath.c1}/${assetPath.c2}/${assetPath.c3}`
+  ];
+}
+
+function formatAssetLabel(assetPath: AssetPath): string {
+  return `${assetPath.c1} / ${assetPath.c2} / ${assetPath.c3}`;
+}
+
+function getLinkedAssetPaths(template: TemplateItem): AssetPath[] {
+  const pathMap = new Map<string, AssetPath>();
+
+  if (template.assetCategory) {
+    pathMap.set(formatAssetLabel(template.assetCategory), template.assetCategory);
+  }
+
+  getDatasetsByIds(template.datasetIds).forEach((dataset) => {
+    const key = formatAssetLabel(dataset.assetPath);
+    if (!pathMap.has(key)) {
+      pathMap.set(key, dataset.assetPath);
+    }
+  });
+
+  return Array.from(pathMap.values());
+}
+
+function buildTemplateLeafKey(scopeKey: string, templateId: number): string {
+  return `template|${scopeKey}|${templateId}`;
+}
+
+function parseTemplateLeafId(key: string): number | null {
+  if (!key.startsWith('template|')) {
+    return null;
+  }
+
+  const templateId = Number(key.split('|').pop());
+  return Number.isNaN(templateId) ? null : templateId;
+}
+
+function getDefaultTemplateTreeKey(templateId: number): string {
+  const template = templates.value.find((item) => item.id === templateId);
+  if (!template) {
+    return '';
+  }
+
+  const c3ScopeKey = getLinkedAssetPaths(template)
+    .flatMap((assetPath) => buildAssetScopeKeys(assetPath))
+    .find((key) => key.startsWith('c3:'));
+
+  return c3ScopeKey ? buildTemplateLeafKey(c3ScopeKey, templateId) : '';
 }
 
 function getDatasetStatusText(status: DatasetItem['status']): string {
@@ -228,33 +437,156 @@ function buildEditorSchema(template: TemplateItem): string {
   );
 }
 
+function buildAssetCategoryTreeOptions(
+  nodes: Array<{ key: string; title: string; level: 'c1' | 'c2' | 'c3'; children?: any[] }>
+): AssetCategoryTreeOption[] {
+  return nodes.map((node) => ({
+    title: node.title,
+    value: node.key,
+    key: node.key,
+    selectable: node.level === 'c3',
+    disabled: node.level !== 'c3',
+    children: node.children ? buildAssetCategoryTreeOptions(node.children) : undefined
+  }));
+}
+
+function parseAssetCategoryKey(key?: string): AssetPath | null {
+  if (!key || !key.startsWith('c3:')) {
+    return null;
+  }
+
+  const path = key.slice(3).split('/');
+  if (path.length !== 3) {
+    return null;
+  }
+
+  return {
+    c1: path[0],
+    c2: path[1],
+    c3: path[2]
+  };
+}
+
+function getAssetCategoryKey(assetCategory: AssetPath | null | undefined): string | undefined {
+  return assetCategory ? `c3:${assetCategory.c1}/${assetCategory.c2}/${assetCategory.c3}` : undefined;
+}
+
+function buildTemplateBaseFieldOptions(template: TemplateItem): EditorFieldOption[] {
+  return [
+    {
+      key: 'templateName',
+      title: '模板名称',
+      type: 'string',
+      datasetName: '基础信息'
+    },
+    {
+      key: 'templateCode',
+      title: '模板编码',
+      type: 'string',
+      datasetName: '基础信息'
+    },
+    {
+      key: 'templateType',
+      title: '模板类型',
+      type: 'string',
+      datasetName: '基础信息'
+    },
+    {
+      key: 'templateDesc',
+      title: '模板说明',
+      type: 'string',
+      datasetName: '基础信息'
+    },
+    {
+      key: 'assetCategory',
+      title: '所属分类',
+      type: 'string',
+      datasetName: '基础信息'
+    },
+    {
+      key: 'businessDomain',
+      title: '业务域',
+      type: 'string',
+      datasetName: '基础信息'
+    },
+    {
+      key: 'deliveryType',
+      title: '触达类型',
+      type: 'string',
+      datasetName: '基础信息'
+    },
+    {
+      key: 'updateTime',
+      title: '更新时间',
+      type: 'string',
+      datasetName: '基础信息'
+    }
+  ];
+}
+
+function buildTemplateBaseSample(template: TemplateItem): SampleRow {
+  return {
+    templateName: template.templateName || '未命名模板',
+    templateCode: template.templateCode || '待生成编码',
+    templateType: getTemplateTypeLabel(template.templateType),
+    templateDesc: template.templateDesc || '未填写模板说明',
+    assetCategory: template.assetCategory ? formatAssetLabel(template.assetCategory) : '未选择分类',
+    businessDomain: inferBusinessDomain(template),
+    deliveryType: inferDeliveryType(template),
+    updateTime: template.updateTime || nowString()
+  };
+}
+
+function mergeTemplatePreviewSample(template: TemplateItem, sample: SampleRow | null): SampleRow {
+  return {
+    ...buildTemplateBaseSample(template),
+    ...(sample ?? {})
+  };
+}
+
 function resetEditorRuntime(template: TemplateItem): void {
   editorPreviewSampleText.value = buildDefaultSample(template.datasetIds);
   editorPreviewHtml.value = '';
   editorPreviewWarnings.value = [];
   editorReviewHints.value = [];
   editorImageSnapshotReady.value = false;
+  editorSidebarMode.value = template.templateType === 'html' ? 'ai' : 'binding';
+  editorCanvasMode.value = 'desktop';
   void nextTick(() => syncRichTextEditor());
 }
 
 function commitEditorForm(): void {
   syncRichTextContent();
-  editorForm.value.templateType = 'rich_text';
   editorForm.value.editorMode = 'mixed';
   editorForm.value.datasetCount = editorForm.value.datasetIds.length;
   editorForm.value.editorSchema = buildEditorSchema(editorForm.value);
 }
 
 function syncRichTextEditor(): void {
-  if (editorRichTextRef.value) {
+  if (editorRichTextRef.value && editorForm.value.templateType === 'html') {
     editorRichTextRef.value.innerHTML = editorForm.value.htmlContent;
   }
 }
 
 function syncRichTextContent(): void {
-  if (editorRichTextRef.value) {
+  if (editorRichTextRef.value && editorForm.value.templateType === 'html') {
     editorForm.value.htmlContent = editorRichTextRef.value.innerHTML;
   }
+}
+
+function setEditorCanvasMode(mode: EditorCanvasMode): void {
+  if (mode === editorCanvasMode.value) {
+    return;
+  }
+
+  if (editorCanvasMode.value === 'raw') {
+    editorCanvasMode.value = mode;
+    void nextTick(() => syncRichTextEditor());
+    return;
+  }
+
+  syncRichTextContent();
+  editorCanvasMode.value = mode;
 }
 
 function applyRichTextCommand(command: string, value?: string): void {
@@ -265,6 +597,60 @@ function applyRichTextCommand(command: string, value?: string): void {
 
 function applyBlockFormat(value: string): void {
   applyRichTextCommand('formatBlock', value);
+}
+
+function handleEditorTemplateTypeChange(value: TemplateItem['templateType']): void {
+  syncRichTextContent();
+  editorForm.value.templateType = value;
+  editorSidebarMode.value = value === 'html' ? 'ai' : 'binding';
+  if (value !== 'html') {
+    editorCanvasMode.value = 'desktop';
+  }
+  
+  // 当模板类型不是消息模板时，重置附件选择
+  if (value !== 'rich_text') {
+    editorForm.value.hasAttachment = false;
+  }
+}
+
+function handleEditorTemplateTypeSelect(value: unknown): void {
+  handleEditorTemplateTypeChange(String(value) as TemplateItem['templateType']);
+}
+
+function handleEditorAssetCategoryChange(value?: string): void {
+  editorForm.value.assetCategory = parseAssetCategoryKey(value);
+}
+
+function handleEditorAssetCategorySelect(value: unknown): void {
+  handleEditorAssetCategoryChange(typeof value === 'string' ? value : undefined);
+}
+
+function insertMessageFieldToken(fieldKey: string): void {
+  const nextToken = `{{${fieldKey}}}`;
+  const textarea = editorMessageTextareaRef.value?.resizableTextArea?.textArea;
+
+  if (!textarea) {
+    editorForm.value.htmlContent = editorForm.value.htmlContent.trim()
+      ? `${editorForm.value.htmlContent}\n${nextToken}`
+      : nextToken;
+    return;
+  }
+
+  const start = textarea.selectionStart ?? 0;
+  const end = textarea.selectionEnd ?? start;
+  const content = editorForm.value.htmlContent;
+
+  editorForm.value.htmlContent = `${content.slice(0, start)}${nextToken}${content.slice(end)}`;
+
+  void nextTick(() => {
+    const activeTextarea = editorMessageTextareaRef.value?.resizableTextArea?.textArea;
+    if (!activeTextarea) {
+      return;
+    }
+    const cursor = start + nextToken.length;
+    activeTextarea.focus();
+    activeTextarea.setSelectionRange(cursor, cursor);
+  });
 }
 
 function insertRichTextLink(): void {
@@ -289,6 +675,15 @@ function insertImagePlaceholder(): void {
 function applyHtmlSourceToEditor(): void {
   syncRichTextEditor();
   message.success('HTML 已回填到模板编辑器。');
+}
+
+function escapeTemplateText(content: string): string {
+  return content
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function extractTemplateBindings(htmlContent: string): string[] {
@@ -380,6 +775,7 @@ function getTemplateFieldOptions(datasetIds: number[]): EditorFieldOption[] {
 
 function collectEditorWarnings(sample: SampleRow | null): string[] {
   const warnings: string[] = [];
+  const previewSample = mergeTemplatePreviewSample(editorForm.value, sample);
 
   if (!editorForm.value.datasetIds.length) {
     warnings.push('当前模板尚未绑定数据集。');
@@ -392,7 +788,11 @@ function collectEditorWarnings(sample: SampleRow | null): string[] {
   });
 
   if (!editorForm.value.htmlContent.trim()) {
-    warnings.push('模板内容为空，请先粘贴 HTML 或使用 AI 生成。');
+    warnings.push(
+      editorForm.value.templateType === 'html'
+        ? '模板内容为空，请先粘贴 HTML 或使用 AI 生成。'
+        : '模板内容为空，请先补充消息正文。'
+    );
     return warnings;
   }
 
@@ -400,15 +800,15 @@ function collectEditorWarnings(sample: SampleRow | null): string[] {
   const bindingKeys = extractTemplateBindings(editorForm.value.htmlContent);
 
   if (!bindingKeys.length) {
-    warnings.push('模板内容尚未绑定数据字段，请从字段绑定库插入变量。');
+    warnings.push('模板内容尚未绑定数据字段，请先在数据绑定模式中插入变量。');
   }
 
   bindingKeys.forEach((fieldKey) => {
     if (!allowedFieldKeys.has(fieldKey)) {
-      warnings.push(`绑定字段 ${fieldKey} 不在已选数据集中。`);
+      warnings.push(`绑定字段 ${fieldKey} 不在基础信息或已选数据源字段中。`);
       return;
     }
-    if (sample && !(fieldKey in sample)) {
+    if (!(fieldKey in previewSample)) {
       warnings.push(`预览样本中缺少字段 ${fieldKey}，模板无法完整渲染。`);
     }
   });
@@ -422,52 +822,21 @@ function collectEditorWarnings(sample: SampleRow | null): string[] {
 }
 
 function buildEditorPreviewHtml(sample: SampleRow | null): string {
+  const previewSample = mergeTemplatePreviewSample(editorForm.value, sample);
   const resolvedHtml = editorForm.value.htmlContent.replace(
     /\{\{\s*([\w.-]+)\s*\}\}/g,
-    (_, fieldKey: string) => String(sample?.[fieldKey] ?? `{{${fieldKey}}}`)
+    (_, fieldKey: string) => String(previewSample[fieldKey] ?? `{{${fieldKey}}}`)
   );
-  const sampleEntries = sample
-    ? Object.entries(sample)
-        .slice(0, 8)
-        .map(([key, value]) => `<span>${key}: ${String(value)}</span>`)
-        .join('')
-    : '<span>暂无样本数据</span>';
-
-  const bindingItems = extractTemplateBindings(editorForm.value.htmlContent)
-    .map((fieldKey) => {
-      const field = editorFieldOptions.value.find((item) => item.key === fieldKey);
-      const fieldLabel = field ? `${field.title} (${field.key})` : fieldKey;
-      const fieldValue = sample ? String(sample[fieldKey] ?? '-') : '-';
-
-      return `
-        <li>
-          <strong>${fieldLabel}</strong>
-          <span>基础数据绑定</span>
-          <em>${fieldValue}</em>
-        </li>
-      `;
-    })
-    .join('');
+  const previewContent = editorForm.value.templateType === 'html'
+    ? resolvedHtml || '<div class="empty-html">当前还没有 HTML 草稿。</div>'
+    : `<div class="message-template-preview">${escapeTemplateText(
+      resolvedHtml || '当前还没有消息正文。'
+    )}</div>`;
 
   return `
-    <article class="modal-render-card">
-      <header>
-        <div>
-          <p>${inferBusinessDomain(editorForm.value)} · ${inferDeliveryType(editorForm.value)}</p>
-          <h3>${editorForm.value.templateName || '未命名模板'}</h3>
-          <span>${editorForm.value.templateCode || '待生成编码'} · 富文本全模式</span>
-        </div>
-        <strong>样本预览</strong>
-      </header>
-      <section class="modal-render-card__sample">${sampleEntries}</section>
-      <section class="modal-render-card__content">
-        ${resolvedHtml || '<div class="empty-html">当前还没有 HTML 草稿。</div>'}
-      </section>
-      <section class="modal-render-card__blocks">
-        <h4>数据字段绑定</h4>
-        <ul>${bindingItems || '<li><strong>暂无绑定</strong><span>请在模板编辑页插入变量</span><em>-</em></li>'}</ul>
-      </section>
-    </article>
+    <div class="editor-preview-content-shell">
+      ${previewContent}
+    </div>
   `;
 }
 
@@ -476,21 +845,26 @@ function buildTemplatePreviewHtml(
   sample: SampleRow | null,
   fieldOptions: EditorFieldOption[]
 ): string {
+  const previewSample = mergeTemplatePreviewSample(template, sample);
   const resolvedHtml = template.htmlContent.replace(
     /\{\{\s*([\w.-]+)\s*\}\}/g,
-    (_, fieldKey: string) => String(sample?.[fieldKey] ?? `{{${fieldKey}}}`)
+    (_, fieldKey: string) => String(previewSample[fieldKey] ?? `{{${fieldKey}}}`)
   );
-  const sampleEntries = sample
-    ? Object.entries(sample)
-        .slice(0, 6)
-        .map(([key, value]) => `<span>${key}: ${String(value)}</span>`)
-        .join('')
-    : '<span>暂无样本数据</span>';
+  const previewContent = template.templateType === 'html'
+    ? resolvedHtml || '<div class="empty-html">当前模板还没有可预览的 HTML 内容。</div>'
+    : `<div class="message-template-preview">${escapeTemplateText(
+      resolvedHtml || '当前模板还没有可预览的消息内容。'
+    )}</div>`;
+  const sampleEntries = Object.entries(previewSample)
+    .slice(0, 6)
+    .map(([key, value]) => `<span>${key}: ${String(value)}</span>`)
+    .join('')
+    || '<span>暂无样本数据</span>';
   const bindingItems = extractTemplateBindings(template.htmlContent)
     .map((fieldKey) => {
       const field = fieldOptions.find((item) => item.key === fieldKey);
       const fieldLabel = field ? `${field.title} (${field.key})` : fieldKey;
-      const fieldValue = sample ? String(sample[fieldKey] ?? '-') : '-';
+      const fieldValue = String(previewSample[fieldKey] ?? '-');
 
       return `
         <li>
@@ -508,13 +882,13 @@ function buildTemplatePreviewHtml(
         <div>
           <p>${inferBusinessDomain(template)} · ${inferDeliveryType(template)}</p>
           <h3>${template.templateName || '未命名模板'}</h3>
-          <span>${template.templateCode || '待生成编码'} · 模板样本预览</span>
+          <span>${template.templateCode || '待生成编码'} · ${getTemplateTypeLabel(template.templateType)}</span>
         </div>
         <strong>模板预览</strong>
       </header>
       <section class="modal-render-card__sample">${sampleEntries}</section>
       <section class="modal-render-card__content">
-        ${resolvedHtml || '<div class="empty-html">当前模板还没有可预览的 HTML 内容。</div>'}
+        ${previewContent}
       </section>
       <section class="modal-render-card__blocks">
         <h4>字段绑定摘要</h4>
@@ -525,6 +899,10 @@ function buildTemplatePreviewHtml(
 }
 
 function inferBusinessDomain(template: TemplateItem): string {
+  if (template.assetCategory?.c1) {
+    return template.assetCategory.c1;
+  }
+
   const text = [
     template.templateName,
     ...getDatasetsByIds(template.datasetIds).map((item) => `${item.datasetName} ${item.sourceName}`)
@@ -560,23 +938,47 @@ function inferDeliveryType(template: TemplateItem): string {
   return '资产沉淀';
 }
 
+function getTemplateTypeLabel(templateType: TemplateItem['templateType']): string {
+  if (templateType === 'html') {
+    return '图表卡片模板';
+  }
+  if (templateType === 'rich_text') {
+    return '文本消息模板';
+  }
+  if (templateType === 'attachment') {
+    return '附件模板';
+  }
+  if (templateType === 'link') {
+    return '链接模板';
+  }
+  return '表单模板';
+}
+
 function buildTemplateProfile(template: TemplateItem): TemplateProfile {
   const linkedDatasets = getDatasetsByIds(template.datasetIds);
   const matchedTasks = tasks.filter((task) => task.templateName === template.templateName);
   const businessDomain = inferBusinessDomain(template);
   const deliveryType = inferDeliveryType(template);
+  const assetPaths = getLinkedAssetPaths(template);
+  const assetLabels = assetPaths.map((item) => formatAssetLabel(item));
+  const assetScopeKeys = assetPaths.flatMap((item) => buildAssetScopeKeys(item));
 
   return {
     id: template.id,
     templateName: template.templateName,
     templateCode: template.templateCode,
+    templateDesc: template.templateDesc || '当前模板暂未补充说明。',
+    assetCategoryLabel: assetLabels[0] ?? '未选择分类',
+    templateType: getTemplateTypeLabel(template.templateType),
     businessDomain,
     deliveryType,
+    assetLabels,
+    assetScopeKeys,
     datasetNames: linkedDatasets.map((item) => item.datasetName),
     sourceNames: linkedDatasets.map((item) => item.sourceName),
     referenceTaskCount: matchedTasks.length,
     runningTaskCount: matchedTasks.filter((task) => task.status === 2).length,
-    summary: `${businessDomain} · ${deliveryType} · ${linkedDatasets.length} 个数据集`
+    summary: `${businessDomain} · ${deliveryType} · ${linkedDatasets.length} 个数据集 · ${assetLabels.length || 0} 个资产对象`
   };
 }
 
@@ -596,8 +998,10 @@ const libraryProfiles = computed(() => {
         const searchText = [
           item.templateName,
           item.templateCode,
+          item.templateDesc,
           profile.businessDomain,
           profile.deliveryType,
+          profile.assetLabels.join(' '),
           profile.datasetNames.join(' '),
           profile.sourceNames.join(' ')
         ]
@@ -619,24 +1023,165 @@ const activeTemplate = computed(
 
 const activeProfile = computed(() => buildTemplateProfile(activeTemplate.value));
 const selectedDatasets = computed(() => getDatasetsByIds(activeTemplate.value.datasetIds));
-const activeTemplateFieldOptions = computed(() => getTemplateFieldOptions(activeTemplate.value.datasetIds));
+const activeTemplateFieldOptions = computed(() => [
+  ...buildTemplateBaseFieldOptions(activeTemplate.value),
+  ...getTemplateFieldOptions(activeTemplate.value.datasetIds)
+]);
 const activeTemplatePreviewSample = computed(() =>
   parseSampleText(buildDefaultSample(activeTemplate.value.datasetIds))
 );
 const activeTemplatePreviewHtml = computed(() =>
   buildTemplatePreviewHtml(activeTemplate.value, activeTemplatePreviewSample.value, activeTemplateFieldOptions.value)
 );
-const datasetOptions = computed(() =>
-  datasets.map((item) => ({
-    label: `${item.datasetName} / ${item.sourceName}`,
-    value: item.id
-  }))
-);
 const editorSelectedDatasets = computed(() => getDatasetsByIds(editorForm.value.datasetIds));
-const editorFieldOptions = computed<EditorFieldOption[]>(() => getTemplateFieldOptions(editorForm.value.datasetIds));
+const editorDatasetTree = computed<EditorDatasetTreeNode[]>(() => buildEditorDatasetTreeNodes(datasets));
+
+// 构建包含分类和数据集的树形结构
+interface EditorCategoryTreeNode {
+  key: string;
+  title: string;
+  level: 'c1' | 'c2' | 'c3';
+  children?: (EditorCategoryTreeNode | EditorDatasetTreeNode)[];
+  datasetCount?: number;
+}
+
+const editorCategoryTree = computed<EditorCategoryTreeNode[]>(() => {
+  // 复制 assetTreeNodes
+  const buildCategoryTree = (nodes: AssetTreeNode[]): EditorCategoryTreeNode[] => {
+    return nodes.map(node => {
+      const children: (EditorCategoryTreeNode | EditorDatasetTreeNode)[] = [];
+      
+      // 递归处理子分类
+      if (node.children && node.children.length > 0) {
+        children.push(...buildCategoryTree(node.children));
+      }
+      
+      // 如果是 c3 级别，添加对应的数据集
+      if (node.level === 'c3') {
+        // 从 key 中提取路径
+        let nodePath = '';
+        if (node.key.startsWith('c3:')) {
+          nodePath = node.key.slice(3);
+        } else if (node.key.startsWith('c2:')) {
+          nodePath = node.key.slice(3);
+        } else if (node.key.startsWith('c1:')) {
+          nodePath = node.key.slice(3);
+        }
+        
+        const pathParts = nodePath.split('/');
+        
+        // 匹配数据集
+        const targetDatasets = datasets.filter(dataset => {
+          if (node.level === 'c3' && pathParts.length >= 3) {
+            return dataset.assetPath.c1 === pathParts[0] &&
+                   dataset.assetPath.c2 === pathParts[1] &&
+                   dataset.assetPath.c3 === pathParts[2];
+          }
+          if (node.level === 'c2' && pathParts.length >= 2) {
+            return dataset.assetPath.c1 === pathParts[0] &&
+                   dataset.assetPath.c2 === pathParts[1];
+          }
+          if (node.level === 'c1' && pathParts.length >= 1) {
+            return dataset.assetPath.c1 === pathParts[0];
+          }
+          return false;
+        });
+        
+        targetDatasets.forEach(dataset => {
+          children.push({
+            key: `dataset:${dataset.id}`,
+            title: dataset.datasetName,
+            dataset
+          });
+        });
+      }
+      
+      // 计算该分类下的所有数据集数量（包括子分类）
+      let totalDatasetCount = 0;
+      const countDatasets = (nodes: (EditorCategoryTreeNode | EditorDatasetTreeNode)[]): number => {
+        let count = 0;
+        nodes.forEach(n => {
+          if ('dataset' in n) {
+            count++;
+          } else if (n.children) {
+            count += countDatasets(n.children);
+          }
+        });
+        return count;
+      };
+      
+      if (children.length > 0) {
+        totalDatasetCount = countDatasets(children);
+      }
+      
+      return {
+        ...node,
+        children: children.length > 0 ? children : undefined,
+        datasetCount: totalDatasetCount
+      };
+    });
+  };
+  
+  return buildCategoryTree(assetTreeNodes);
+});
+const editorAssetCategoryTreeData = computed(() => buildAssetCategoryTreeOptions(assetTreeNodes));
+const editorBaseFieldOptions = computed<EditorFieldOption[]>(() =>
+  buildTemplateBaseFieldOptions(editorForm.value)
+);
+const editorDatasetFieldOptions = computed<EditorFieldOption[]>(() =>
+  getTemplateFieldOptions(editorForm.value.datasetIds)
+);
+const editorFieldOptions = computed<EditorFieldOption[]>(() => [
+  ...editorBaseFieldOptions.value,
+  ...editorDatasetFieldOptions.value
+]);
 const editorPreviewPassed = computed(
   () => Boolean(editorPreviewHtml.value) && !editorPreviewWarnings.value.length
 );
+const isEditorHtmlTemplate = computed(() => editorForm.value.templateType === 'html');
+const isEditorMessageTemplate = computed(() => editorForm.value.templateType === 'rich_text');
+const isEditorSteppedMode = computed(
+  () => editorMode.value === 'create' || editorMode.value === 'edit'
+);
+const isEditorCreateMode = computed(() => editorMode.value === 'create');
+const isEditorFreeStepMode = computed(() => editorMode.value === 'edit');
+const editorCurrentStepIndex = computed(() =>
+  Math.max(0, editorStepOrder.indexOf(editorActiveTab.value))
+);
+const editorCanGoPrevious = computed(
+  () => isEditorSteppedMode.value && editorCurrentStepIndex.value > 0
+);
+const editorCanGoNext = computed(
+  () => isEditorSteppedMode.value && editorCurrentStepIndex.value < editorStepOrder.length - 1
+);
+const editorProgressTitle = computed(() =>
+  isEditorCreateMode.value ? '新增模板进度' : '编辑模板步骤'
+);
+const editorProgressDescription = computed(() => {
+  if (isEditorCreateMode.value) {
+    return editorTempSavedAt.value
+      ? `最近暂存：${editorTempSavedAt.value}`
+      : '支持先暂存，再继续完成剩余步骤。';
+  }
+
+  return '编辑模式支持自由切换任一步，修改后可直接保存。';
+});
+const editorActionHint = computed(() => {
+  if (isEditorCreateMode.value) {
+    return '当前步骤内容未完成时不能进入下一步，建议阶段性点击“暂存”。';
+  }
+  if (isEditorFreeStepMode.value) {
+    return '可直接点击任一步节点切换，当前步骤修改后可立即保存。';
+  }
+  return '';
+});
+
+function getDatasetFieldOptions(dataset: DatasetItem): EditorFieldOption[] {
+  return (dataSourceFieldCatalog[dataset.sourceId] ?? []).map((field) => ({
+    ...field,
+    datasetName: dataset.datasetName
+  }));
+}
 const referenceTasks = computed(() =>
   tasks.filter((task) => task.templateName === activeTemplate.value.templateName)
 );
@@ -655,19 +1200,6 @@ const actionVisibility = computed(() => {
   };
 });
 
-const summaryCards = computed(() => {
-  const allTemplates = templates.value.filter((item) => item.status !== 3);
-  const enabledCount = allTemplates.filter((item) => item.status === 1).length;
-  const historyCount = allTemplates.filter((item) =>
-    tasks.some((task) => task.templateName === item.templateName)
-  ).length;
-
-  return [
-    { label: '模板资产数', value: String(allTemplates.length), desc: '纳入模板库的全部模板' },
-    { label: '可直接复用', value: String(enabledCount), desc: '启用后可供任务直接关联' },
-    { label: '代表模板', value: String(historyCount), desc: '已在历史任务中验证过' }
-  ];
-});
 const editorTitle = computed(() => {
   if (editorMode.value === 'edit') {
     return '编辑模板内容';
@@ -677,102 +1209,183 @@ const editorTitle = computed(() => {
   }
   return '新增模板';
 });
-const editorDrawerWidth = 'min(92vw, 1240px)';
+const editorDatasetDragKey = 'itr-editor-dataset-id';
 
 function getProfilesByScope(key: string): TemplateProfile[] {
-  if (key === 'all' || key.startsWith('template:all:')) {
+  if (!key) {
     return libraryProfiles.value;
   }
 
-  if (key.startsWith('domain:')) {
-    const domain = key.slice('domain:'.length);
-    return libraryProfiles.value.filter((item) => item.businessDomain === domain);
+  if (key.startsWith('c1:') || key.startsWith('c2:') || key.startsWith('c3:')) {
+    return libraryProfiles.value.filter((item) => item.assetScopeKeys.includes(key));
   }
 
-  if (key.startsWith('template:domain:')) {
-    const [, , domain] = key.split(':');
-    return libraryProfiles.value.filter((item) => item.businessDomain === domain);
-  }
-
-  if (key.startsWith('delivery:')) {
-    const delivery = key.slice('delivery:'.length);
-    return libraryProfiles.value.filter((item) => item.deliveryType === delivery);
-  }
-
-  if (key.startsWith('template:delivery:')) {
-    const [, , delivery] = key.split(':');
-    return libraryProfiles.value.filter((item) => item.deliveryType === delivery);
-  }
-
-  if (key.startsWith('template:')) {
-    const templateId = Number(key.split(':').pop());
+  const templateId = parseTemplateLeafId(key);
+  if (templateId !== null) {
     return libraryProfiles.value.filter((item) => item.id === templateId);
   }
 
   return libraryProfiles.value;
 }
 
-const libraryTreeData = computed(() => {
-  const domainNodes = Array.from(new Set(libraryProfiles.value.map((item) => item.businessDomain))).map(
-    (domain) => {
-      const scoped = libraryProfiles.value.filter((item) => item.businessDomain === domain);
-      return {
-        title: `${domain} (${scoped.length})`,
-        key: `domain:${domain}`,
-        children: scoped.map((item) => ({
-          title: item.templateName,
-          key: `template:domain:${domain}:${item.id}`,
-          isLeaf: true
-        }))
-      };
-    }
-  );
-
-  const deliveryNodes = Array.from(new Set(libraryProfiles.value.map((item) => item.deliveryType))).map(
-    (delivery) => {
-      const scoped = libraryProfiles.value.filter((item) => item.deliveryType === delivery);
-      return {
-        title: `${delivery} (${scoped.length})`,
-        key: `delivery:${delivery}`,
-        children: scoped.map((item) => ({
-          title: item.templateName,
-          key: `template:delivery:${delivery}:${item.id}`,
-          isLeaf: true
-        }))
-      };
-    }
-  );
-
-  return [
-    {
-      title: `全部模板 (${libraryProfiles.value.length})`,
-      key: 'all',
-      children: libraryProfiles.value.map((item) => ({
-        title: `${item.templateName} · ${item.templateCode}`,
-        key: `template:all:${item.id}`,
-        isLeaf: true
-      }))
-    },
-    {
-      title: '按业务域分类',
-      key: 'group-domain',
-      selectable: false,
-      children: domainNodes
-    },
-    // {
-    //   title: '按推送类型分类',
-    //   key: 'group-delivery',
-    //   selectable: false,
-    //   children: deliveryNodes
-    // }
-  ];
+const visibleLibraryProfiles = computed(() => getProfilesByScope(selectedLibraryKey.value));
+const selectedTemplateId = computed(() => parseTemplateLeafId(selectedLibraryKey.value));
+const isTemplateDetailMode = computed(() => selectedTemplateId.value !== null);
+const currentListProfiles = computed(() =>
+  isTemplateDetailMode.value ? libraryProfiles.value : visibleLibraryProfiles.value
+);
+const pagedLibraryProfiles = computed(() => {
+  const start = (templateListCurrentPage.value - 1) * templateListPageSize;
+  return currentListProfiles.value.slice(start, start + templateListPageSize);
 });
+
+const libraryTreeData = computed<LibraryTreeNode[]>(() => {
+  const buildNodes = (nodes: AssetTreeNode[]): LibraryTreeNode[] =>
+    nodes.reduce<LibraryTreeNode[]>((result, node) => {
+      const scopedProfiles = getProfilesByScope(node.key);
+      const branchChildren = node.children ? buildNodes(node.children) : [];
+      const templateChildren =
+        node.level === 'c3'
+          ? scopedProfiles.map((item) => ({
+              title: item.templateName,
+              key: buildTemplateLeafKey(node.key, item.id),
+              level: 'c3' as const,
+              datasetCount: item.referenceTaskCount,
+              statusText: item.deliveryType
+            }))
+          : [];
+      const children = [...branchChildren, ...templateChildren];
+
+      if (!scopedProfiles.length && !children?.length) {
+        return result;
+      }
+
+      result.push({
+        ...node,
+        datasetCount: scopedProfiles.length,
+        children
+      });
+
+      return result;
+    }, []);
+
+  return buildNodes(assetTreeNodes);
+});
+
+function collectLibraryKeys(nodes: LibraryTreeNode[]): string[] {
+  return nodes.flatMap((node) => [node.key, ...collectLibraryKeys(node.children ?? [])]);
+}
+
+function filterLibraryTreeNodes(nodes: LibraryTreeNode[], searchText: string): LibraryTreeNode[] {
+  const normalized = searchText.trim().toLowerCase();
+
+  if (!normalized) {
+    return nodes;
+  }
+
+  return nodes.reduce<LibraryTreeNode[]>((result, node) => {
+    const children = filterLibraryTreeNodes(node.children ?? [], normalized);
+    const matched = node.title.toLowerCase().includes(normalized);
+    const statusMatched = node.statusText?.toLowerCase().includes(normalized) ?? false;
+
+    if (matched || statusMatched || children.length > 0) {
+      result.push({
+        ...node,
+        children
+      });
+    }
+
+    return result;
+  }, []);
+}
+
+function findLibraryTrail(nodes: LibraryTreeNode[], key: string, parents: string[] = []): string[] {
+  for (const node of nodes) {
+    const label = node.statusText ? `${node.title} · ${node.statusText}` : node.title;
+    const nextTrail = [...parents, label];
+
+    if (node.key === key) {
+      return nextTrail;
+    }
+
+    const nestedTrail = findLibraryTrail(node.children ?? [], key, nextTrail);
+    if (nestedTrail.length > 0) {
+      return nestedTrail;
+    }
+  }
+
+  return [];
+}
+
+const filteredLibraryTreeData = computed(() =>
+  filterLibraryTreeNodes(libraryTreeData.value, libraryKeyword.value)
+);
+
+const selectedLibraryTrail = computed(() =>
+  findLibraryTrail(libraryTreeData.value, selectedLibraryKey.value)
+);
+const currentListTitle = computed(() =>
+  selectedLibraryKey.value ? '分类模板列表' : '全部模板列表'
+);
+
+watch(
+  libraryProfiles,
+  (profiles) => {
+    if (!profiles.length) {
+      selectedLibraryKey.value = '';
+      return;
+    }
+
+    const nextSelectedTemplateId = parseTemplateLeafId(selectedLibraryKey.value);
+    if (nextSelectedTemplateId !== null) {
+      const current = profiles.find((item) => item.id === nextSelectedTemplateId);
+      if (current) {
+        if (current.id !== activeTemplateId.value) {
+          activeTemplateId.value = current.id;
+        }
+        return;
+      }
+
+      selectedLibraryKey.value = '';
+    }
+
+    if (!profiles.some((item) => item.id === activeTemplateId.value)) {
+      activeTemplateId.value = profiles[0].id;
+    }
+  },
+  { immediate: true }
+);
+
+watch(
+  filteredLibraryTreeData,
+  (nodes) => {
+    libraryExpandedKeys.value = collectLibraryKeys(nodes);
+  },
+  { immediate: true }
+);
+
+watch(
+  [currentListProfiles, selectedLibraryKey],
+  () => {
+    templateListCurrentPage.value = 1;
+  },
+  { immediate: true }
+);
 
 function loadTemplate(templateId: number): void {
   if (!templates.value.some((item) => item.id === templateId)) {
     return;
   }
   activeTemplateId.value = templateId;
+}
+
+function getTemplateById(templateId: number): TemplateItem | undefined {
+  return templates.value.find((item) => item.id === templateId);
+}
+
+function openTemplateDetail(templateId: number): void {
+  loadTemplate(templateId);
+  selectedLibraryKey.value = getDefaultTemplateTreeKey(templateId);
 }
 
 function handleLibrarySelect(selectedKeys: Array<string | number>): void {
@@ -784,39 +1397,295 @@ function handleLibrarySelect(selectedKeys: Array<string | number>): void {
   const key = String(rawKey);
   selectedLibraryKey.value = key;
 
-  const templateId = Number(key.split(':').pop());
-  if (key.startsWith('template:') && !Number.isNaN(templateId)) {
+  const templateId = parseTemplateLeafId(key);
+  if (templateId !== null) {
     loadTemplate(templateId);
-    return;
   }
+}
 
-  const next = getProfilesByScope(key)[0];
-  if (next) {
-    loadTemplate(next.id);
-  }
+function handleLibraryExpand(keys: Array<string | number>): void {
+  libraryExpandedKeys.value = keys.map((item) => String(item));
+}
+
+function clearLibrarySelection(): void {
+  selectedLibraryKey.value = '';
 }
 
 function resetFilters(): void {
   filters.value = {
-    keyword: ''
+    keyword: '',
+    status: undefined
   };
-  selectedLibraryKey.value = 'all';
+  libraryKeyword.value = '';
+  selectedLibraryKey.value = '';
+}
+
+function handleTemplateListPageChange(page: number): void {
+  templateListCurrentPage.value = page;
+}
+
+function openReferenceTasks(templateId: number): void {
+  const template = getTemplateById(templateId);
+
+  if (!template) {
+    return;
+  }
+
+  void router.push({
+    name: 'tasks',
+    query: {
+      templateId: String(templateId),
+      templateName: template.templateName
+    }
+  });
+}
+
+function normalizeEditorForm(): TemplateItem {
+  syncRichTextContent();
+  const draft = cloneTemplate(editorForm.value);
+  draft.templateName = draft.templateName.trim();
+  draft.templateCode = draft.templateCode.trim();
+  draft.templateDesc = draft.templateDesc.trim();
+  draft.editorMode = 'mixed';
+  draft.datasetCount = draft.datasetIds.length;
+  draft.editorSchema = buildEditorSchema(draft);
+  
+  // 确保 hasAttachment 字段有默认值
+  if (draft.hasAttachment === undefined) {
+    draft.hasAttachment = false;
+  }
+  
+  return draft;
+}
+
+function clearEditorTempDraft(showMessage = false): void {
+  if (typeof window !== 'undefined') {
+    window.localStorage.removeItem(EDITOR_TEMP_DRAFT_KEY);
+  }
+  editorTempSavedAt.value = '';
+  aiAssistImagePreviewUrl.value = '';
+  aiAssistImageName.value = '';
+  if (showMessage) {
+    message.success('新增模板暂存已清空。');
+  }
+}
+
+function loadEditorTempDraft(): boolean {
+  if (typeof window === 'undefined') {
+    editorTempSavedAt.value = '';
+    return false;
+  }
+
+  const raw = window.localStorage.getItem(EDITOR_TEMP_DRAFT_KEY);
+  if (!raw) {
+    editorTempSavedAt.value = '';
+    return false;
+  }
+
+  try {
+    const payload = JSON.parse(raw) as Partial<EditorTempDraftPayload>;
+    if (!payload.form) {
+      clearEditorTempDraft();
+      return false;
+    }
+
+    editorForm.value = cloneTemplate(payload.form);
+    editorForm.value.id = 0;
+    editorForm.value.status = 0;
+    editorForm.value.updateTime = '';
+    editorForm.value.templateType = payload.form.templateType ?? 'html';
+    editorForm.value.editorMode = 'mixed';
+    editorActiveTab.value = editorStepOrder.includes(payload.activeTab as EditorStepKey)
+      ? (payload.activeTab as EditorStepKey)
+      : 'base';
+    editorTempSavedAt.value = payload.savedAt ?? '';
+    aiAssistForm.value = payload.aiAssistForm
+      ? { ...payload.aiAssistForm }
+      : createDefaultAiAssistForm();
+    aiAssistImagePreviewUrl.value = payload.aiImagePreviewUrl ?? '';
+    aiAssistImageName.value = payload.aiImageName ?? '';
+    resetEditorRuntime(editorForm.value);
+    editorPreviewSampleText.value =
+      payload.previewSampleText || buildDefaultSample(editorForm.value.datasetIds);
+    editorImageSnapshotReady.value = Boolean(payload.imageSnapshotReady);
+    message.info('已恢复上次新增模板的暂存内容。');
+    return true;
+  } catch {
+    clearEditorTempDraft();
+    return false;
+  }
+}
+
+function saveEditorTempDraft(): void {
+  if (!isEditorCreateMode.value) {
+    message.warning('暂存仅在新增模板流程中提供。');
+    return;
+  }
+
+  const draft = normalizeEditorForm();
+  draft.id = 0;
+  draft.status = 0;
+  draft.updateTime = '';
+
+  const payload: EditorTempDraftPayload = {
+    savedAt: nowString(),
+    activeTab: editorActiveTab.value,
+    form: draft,
+    previewSampleText: editorPreviewSampleText.value,
+    aiAssistForm: { ...aiAssistForm.value },
+    imageSnapshotReady: editorImageSnapshotReady.value,
+    aiImagePreviewUrl: aiAssistImagePreviewUrl.value,
+    aiImageName: aiAssistImageName.value
+  };
+
+  if (typeof window !== 'undefined') {
+    window.localStorage.setItem(EDITOR_TEMP_DRAFT_KEY, JSON.stringify(payload));
+  }
+
+  editorTempSavedAt.value = payload.savedAt;
+  message.success('新增模板已暂存，本地关闭后可继续编辑。');
+}
+
+function validateEditorStep(step: EditorStepKey, showMessage = true): boolean {
+  const draft = normalizeEditorForm();
+  editorForm.value.templateName = draft.templateName;
+  editorForm.value.templateCode = draft.templateCode;
+  editorForm.value.templateType = draft.templateType;
+  editorForm.value.assetCategory = draft.assetCategory;
+  editorForm.value.editorMode = draft.editorMode;
+  editorForm.value.datasetCount = draft.datasetCount;
+  editorForm.value.editorSchema = draft.editorSchema;
+  editorForm.value.htmlContent = draft.htmlContent;
+
+  if (step === 'base') {
+    if (!draft.templateName) {
+      if (showMessage) {
+        message.warning('请先填写模板名称，再进入下一步。');
+      }
+      return false;
+    }
+    if (!draft.templateCode) {
+      if (showMessage) {
+        message.warning('请先填写模板编码，再进入下一步。');
+      }
+      return false;
+    }
+    if (!draft.assetCategory) {
+      if (showMessage) {
+        message.warning('请先选择模板所属分类，再进入下一步。');
+      }
+      return false;
+    }
+    if (!draft.datasetIds.length) {
+      if (showMessage) {
+        message.warning('请至少关联一个数据集，再进入下一步。');
+      }
+      return false;
+    }
+    
+    // 当选择消息模板时，附件配置为必填
+    if (draft.templateType === 'rich_text' && draft.hasAttachment === undefined) {
+      if (showMessage) {
+        message.warning('请选择是否有附件，再进入下一步。');
+      }
+      return false;
+    }
+  }
+
+  if (step === 'template') {
+    if (!validateEditorStep('base', showMessage)) {
+      return false;
+    }
+    if (!draft.renderRule.trim()) {
+      if (showMessage) {
+        message.warning('请先维护模板渲染规则，再进入下一步。');
+      }
+      return false;
+    }
+    if (!draft.htmlContent.trim()) {
+      if (showMessage) {
+        message.warning(
+          draft.templateType === 'html'
+            ? '请先补充模板正文或生成 HTML 草稿，再进入下一步。'
+            : '请先补充消息模板正文，再进入下一步。'
+        );
+      }
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function handleEditorTabChange(nextKey: string): void {
+  const nextTab = nextKey as EditorStepKey;
+  if (!isEditorSteppedMode.value || isEditorFreeStepMode.value) {
+    editorActiveTab.value = nextTab;
+    return;
+  }
+
+  const currentIndex = editorStepOrder.indexOf(editorActiveTab.value);
+  const nextIndex = editorStepOrder.indexOf(nextTab);
+
+  if (nextIndex <= currentIndex) {
+    editorActiveTab.value = nextTab;
+    return;
+  }
+
+  for (let index = currentIndex; index < nextIndex; index += 1) {
+    if (!validateEditorStep(editorStepOrder[index], true)) {
+      return;
+    }
+  }
+
+  editorActiveTab.value = nextTab;
+}
+
+function goToPreviousEditorStep(): void {
+  const currentIndex = editorStepOrder.indexOf(editorActiveTab.value);
+  if (currentIndex <= 0) {
+    return;
+  }
+  editorActiveTab.value = editorStepOrder[currentIndex - 1];
+}
+
+function goToNextEditorStep(): void {
+  const currentIndex = editorStepOrder.indexOf(editorActiveTab.value);
+  if (currentIndex < 0 || currentIndex >= editorStepOrder.length - 1) {
+    return;
+  }
+  if (isEditorCreateMode.value && !validateEditorStep(editorStepOrder[currentIndex], true)) {
+    return;
+  }
+  editorActiveTab.value = editorStepOrder[currentIndex + 1];
 }
 
 function createTemplate(): void {
   editorMode.value = 'create';
-  editorForm.value = createEmptyTemplate();
-  editorForm.value.blocks = [];
-  editorForm.value.templateType = 'rich_text';
-  editorForm.value.editorMode = 'mixed';
-  resetEditorRuntime(editorForm.value);
+  editorActiveTab.value = 'base';
+  aiAssistForm.value = createDefaultAiAssistForm();
+  if (!loadEditorTempDraft()) {
+    aiAssistImagePreviewUrl.value = '';
+    aiAssistImageName.value = '';
+    editorForm.value = createEmptyTemplate();
+    editorForm.value.blocks = [];
+    editorForm.value.templateType = 'html';
+    editorForm.value.editorMode = 'mixed';
+    editorTempSavedAt.value = '';
+    resetEditorRuntime(editorForm.value);
+  }
   editorOpen.value = true;
 }
 
 function editTemplate(): void {
   editorMode.value = 'edit';
+  editorActiveTab.value = 'base';
+  editorTempSavedAt.value = '';
+  aiAssistForm.value = createDefaultAiAssistForm();
+  aiAssistImagePreviewUrl.value = '';
+  aiAssistImageName.value = '';
   editorForm.value = cloneTemplate(activeTemplate.value);
-  editorForm.value.templateType = 'rich_text';
+  editorForm.value.templateType = activeTemplate.value.templateType ?? 'html';
   editorForm.value.editorMode = 'mixed';
   resetEditorRuntime(editorForm.value);
   editorOpen.value = true;
@@ -828,11 +1697,16 @@ function duplicateTemplate(): void {
   duplicated.id = 0;
   duplicated.templateName = `${current.templateName} - 副本`;
   duplicated.templateCode = generateTemplateCode();
-  duplicated.templateType = 'rich_text';
+  duplicated.templateType = current.templateType ?? 'html';
   duplicated.editorMode = 'mixed';
   duplicated.status = 0;
   duplicated.updateTime = '';
   editorMode.value = 'copy';
+  editorActiveTab.value = 'base';
+  editorTempSavedAt.value = '';
+  aiAssistForm.value = createDefaultAiAssistForm();
+  aiAssistImagePreviewUrl.value = '';
+  aiAssistImageName.value = '';
   editorForm.value = duplicated;
   resetEditorRuntime(editorForm.value);
   editorOpen.value = true;
@@ -850,28 +1724,119 @@ function refreshEditorSample(): void {
     block.binding
       ? block
       : {
-          ...block,
-          binding: firstField
-        }
+        ...block,
+        binding: firstField
+      }
   );
+}
+
+function addDatasetToEditor(datasetId: number): void {
+  if (editorForm.value.datasetIds.includes(datasetId)) {
+    return;
+  }
+
+  editorForm.value.datasetIds = [...editorForm.value.datasetIds, datasetId];
+  refreshEditorSample();
+  message.success('数据集已加入模板。');
+}
+
+function removeDatasetFromEditor(datasetId: number): void {
+  if (!editorForm.value.datasetIds.includes(datasetId)) {
+    return;
+  }
+
+  editorForm.value.datasetIds = editorForm.value.datasetIds.filter((item) => item !== datasetId);
+  refreshEditorSample();
+  message.success('数据集已移出模板。');
+}
+
+function handleDatasetDragStart(event: DragEvent, datasetId: number): void {
+  event.dataTransfer?.setData(editorDatasetDragKey, String(datasetId));
+  event.dataTransfer?.setData('text/plain', String(datasetId));
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'copy';
+  }
+}
+
+function handleDatasetDrop(event: DragEvent): void {
+  event.preventDefault();
+  const rawDatasetId =
+    event.dataTransfer?.getData(editorDatasetDragKey) || event.dataTransfer?.getData('text/plain');
+  const datasetId = Number(rawDatasetId);
+
+  if (Number.isNaN(datasetId)) {
+    return;
+  }
+
+  addDatasetToEditor(datasetId);
 }
 
 function bindEditorField(fieldKey: string): void {
   const field = editorFieldOptions.value.find((item) => item.key === fieldKey);
   const label = field?.title ?? fieldKey;
-  applyRichTextCommand(
-    'insertHTML',
-    `<span class="template-variable" data-field="${fieldKey}">{{${fieldKey}}}</span>`
-  );
+  if (isEditorHtmlTemplate.value && editorCanvasMode.value !== 'raw') {
+    applyRichTextCommand(
+      'insertHTML',
+      `<span class="template-variable" data-field="${fieldKey}">{{${fieldKey}}}</span>`
+    );
+  } else {
+    insertMessageFieldToken(fieldKey);
+  }
   createBindingBlock(fieldKey);
   message.success(`已插入字段变量：${label}`);
 }
 
+function triggerEditorAiUpload(): void {
+  editorAiUploadRef.value?.click();
+}
+
+function clearEditorAiUpload(): void {
+  aiAssistImagePreviewUrl.value = '';
+  aiAssistImageName.value = '';
+  if (editorAiUploadRef.value) {
+    editorAiUploadRef.value.value = '';
+  }
+}
+
+function handleEditorAiUploadChange(event: Event): void {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+
+  if (!file) {
+    return;
+  }
+
+  if (!file.type.startsWith('image/')) {
+    message.warning('请上传图片文件。');
+    input.value = '';
+    return;
+  }
+
+  const reader = new FileReader();
+  reader.onload = () => {
+    aiAssistImagePreviewUrl.value = typeof reader.result === 'string' ? reader.result : '';
+    aiAssistImageName.value = file.name;
+    if (!aiAssistForm.value.designImageUrl.trim()) {
+      aiAssistForm.value.designImageUrl = file.name;
+    }
+    message.success('设计图已载入，可用于 AI 生成 HTML。');
+  };
+  reader.readAsDataURL(file);
+}
+
 function generateEditorHtmlDraft(): void {
+  if (!isEditorHtmlTemplate.value) {
+    message.warning('仅 HTML 模板支持根据设计图生成 HTML 草稿。');
+    return;
+  }
   syncRichTextContent();
 
   if (!editorForm.value.templateName.trim()) {
     message.warning('请先填写模板名称，再生成 HTML 草稿。');
+    return;
+  }
+  if (!aiAssistImagePreviewUrl.value && !aiAssistForm.value.designImageUrl.trim()) {
+    message.warning('请先上传设计图或填写设计图地址。');
     return;
   }
   if (!aiAssistForm.value.promptText.trim()) {
@@ -881,8 +1846,8 @@ function generateEditorHtmlDraft(): void {
 
   const datasetBadges = editorSelectedDatasets.value.length
     ? editorSelectedDatasets.value
-        .map((item) => `<span class="ai-modal-template__dataset">${item.datasetName}</span>`)
-        .join('')
+      .map((item) => `<span class="ai-modal-template__dataset">${item.datasetName}</span>`)
+      .join('')
     : '<span class="ai-modal-template__dataset">待绑定数据集</span>';
   const metricBlocks = editorForm.value.blocks
     .slice(0, 3)
@@ -919,12 +1884,18 @@ function generateEditorHtmlDraft(): void {
         <h2>${editorForm.value.templateName}</h2>
         <span>第 ${aiAssistForm.value.maxRound} 轮 AI 草稿</span>
       </header>
+      <section class="ai-modal-template__intro">
+        ${aiAssistImagePreviewUrl.value
+      ? `<figure class="ai-modal-template__figure"><img src="${aiAssistImagePreviewUrl.value}" alt="设计图参考" /></figure>`
+      : `<p>设计图参考：${aiAssistForm.value.designImageUrl}</p>`}
+      </section>
       <section class="ai-modal-template__intro">${aiAssistForm.value.promptText}</section>
       <section class="ai-modal-template__datasets">${datasetBadges}</section>
       <section class="ai-modal-template__metrics">${metricBlocks}</section>
       <section class="ai-modal-template__content">${blockSections}</section>
     </section>
   `.trim();
+  editorCanvasMode.value = 'desktop';
   void nextTick(() => syncRichTextEditor());
 
   editorReviewHints.value = [
@@ -1013,32 +1984,11 @@ function downloadPreviewImage(): void {
 }
 
 function saveEditor(): void {
-  syncRichTextContent();
-  const draft = cloneTemplate(editorForm.value);
-  draft.templateName = draft.templateName.trim();
-  draft.templateCode = draft.templateCode.trim();
-  draft.templateType = 'rich_text';
-  draft.editorMode = 'mixed';
-
-  if (!draft.templateName) {
-    message.warning('请填写模板名称。');
-    return;
-  }
-  if (!draft.templateCode) {
-    message.warning('请填写模板编码。');
-    return;
-  }
-  if (!draft.datasetIds.length) {
-    message.warning('请至少关联一个数据集。');
-    return;
-  }
-  if (!draft.renderRule.trim()) {
-    message.warning('请维护模板渲染规则。');
+  if (!validateEditorStep('base', true) || !validateEditorStep('template', true)) {
     return;
   }
 
-  draft.datasetCount = draft.datasetIds.length;
-  draft.editorSchema = buildEditorSchema(draft);
+  const draft = normalizeEditorForm();
   draft.updateTime = nowString();
 
   if (draft.id && templates.value.some((item) => item.id === draft.id)) {
@@ -1053,11 +2003,16 @@ function saveEditor(): void {
     message.success(editorMode.value === 'copy' ? '模板副本已保存。' : '模板已新增。');
   }
 
-  selectedLibraryKey.value = `template:all:${draft.id}`;
+  selectedLibraryKey.value = getDefaultTemplateTreeKey(draft.id);
+  if (isEditorCreateMode.value) {
+    clearEditorTempDraft();
+  }
+  editorActiveTab.value = 'base';
   editorOpen.value = false;
 }
 
 function closeEditor(): void {
+  editorActiveTab.value = 'base';
   editorOpen.value = false;
 }
 
@@ -1075,10 +2030,10 @@ function changeStatus(status: TemplateStatus): void {
   templates.value = templates.value.map((item) =>
     item.id === activeTemplate.value.id
       ? {
-          ...item,
-          status,
-          updateTime: '2026-04-23 18:40'
-        }
+        ...item,
+        status,
+        updateTime: '2026-04-23 18:40'
+      }
       : item
   );
 
@@ -1107,292 +2062,532 @@ function confirmDelete(): void {
 
 <template>
   <div class="template-library-page">
-    <section class="library-command glass-card">
-      <div class="library-command__main">
-        <span class="hero-eyebrow">模版任务管理 / 内容模板库</span>
-        <h2>模板沉淀、检索与生命周期管控</h2>
-      </div>
-
-      <div class="hero-summary">
-        <article v-for="card in summaryCards" :key="card.label" class="hero-summary__card">
-          <span>{{ card.label }}</span>
-          <strong>{{ card.value }}</strong>
-        </article>
-      </div>
-
-      <div class="library-command__actions">
-        <a-button type="primary" @click="createTemplate">
-          <template #icon><PlusOutlined /></template>
-          新增模板
-        </a-button>
-      </div>
-
-      <div class="toolbar-grid">
-        <a-input
-          v-model:value="filters.keyword"
-          allow-clear
-          placeholder="搜索名称、编码、业务域、数据集"
-        />
-        <a-select
-          v-model:value="filters.status"
-          allow-clear
-          placeholder="状态"
-          :options="statusOptions"
-        />
-        <a-button @click="resetFilters">重置</a-button>
-      </div>
-    </section>
-
     <section class="library-layout">
       <aside class="library-sidebar">
-        <a-card :bordered="false" class="glass-card sidebar-card" title="模板结构树">
-          <template #extra>
-            <span class="sidebar-extra">{{ libraryProfiles.length }} 条资产</span>
+        <a-card :bordered="false" class="asset-tree-card glass-card">
+          <template #title>
+            <div class="asset-tree-card__title">
+              <span>分类筛选</span>
+              <small>C1 业务域 / C2 业务主题 / C3 业务对象 / 模板</small>
+            </div>
           </template>
-          <a-tree
-            block-node
-            :default-expanded-keys="['all']"
-            :selected-keys="[selectedLibraryKey]"
-            :tree-data="libraryTreeData"
-            @select="handleLibrarySelect"
-          />
+
+          <div class="asset-tree-card__toolbar">
+            <a-input v-model:value="libraryKeyword" placeholder="搜索分类或模板名称" allow-clear />
+            <a-button size="small" @click="clearLibrarySelection">全部</a-button>
+          </div>
+
+          <div class="asset-tree-card__summary">
+            <span>当前筛选</span>
+            <strong>{{ selectedLibraryTrail.length ? selectedLibraryTrail.join(' / ') : '全部' }}</strong>
+          </div>
+
+          <a-tree block-node :tree-data="filteredLibraryTreeData" :expanded-keys="libraryExpandedKeys"
+            :selected-keys="selectedLibraryKey ? [selectedLibraryKey] : []" @select="handleLibrarySelect"
+            @expand="handleLibraryExpand">
+            <template #title="{ title, key, level, datasetCount, statusText }">
+              <div class="asset-tree-node asset-tree-node--template">
+                <template v-if="String(key).startsWith('template|')">
+                  <!-- <span class="asset-tree-node__template-mark">TPL</span> -->
+                  <div class="asset-tree-node__template-copy">
+                    <span class="asset-tree-node__label">{{ title }}</span>
+                    <small>{{ statusText }}</small>
+                  </div>
+                  <span class="asset-tree-node__count" v-if="datasetCount !== undefined">{{ datasetCount }}</span>
+                </template>
+                <template v-else>
+                  <span class="asset-tree-node__badge" :class="`asset-tree-node__badge--${level}`">
+                    {{ String(level).toUpperCase() }}
+                  </span>
+                  <span class="asset-tree-node__label">{{ title }}</span>
+                  <span class="asset-tree-node__count" v-if="datasetCount !== undefined">{{ datasetCount }}</span>
+                </template>
+              </div>
+            </template>
+          </a-tree>
         </a-card>
       </aside>
 
-      <div class="workspace-stack">
-        <section class="workspace-banner glass-card">
-          <div class="workspace-banner__main">
-            <div class="workspace-banner__title">
-              <span class="workspace-banner__eyebrow">模板详情</span>
-              <h3>{{ activeTemplate.templateName }}</h3>
-              <p>{{ activeProfile.summary }}</p>
-            </div>
-            <div class="workspace-banner__tags">
-              <a-tag color="blue">{{ activeProfile.businessDomain }}</a-tag>
-              <a-tag color="gold">{{ activeProfile.deliveryType }}</a-tag>
-              <StatusTag :value="activeTemplate.status" type="template" />
-            </div>
+      <div class="library-content">
+        <section class="library-command glass-card">
+          <div class="library-command__main">
+            <h3>内容模板库</h3>
+            <p>模板沉淀、检索与生命周期管控</p>
           </div>
 
-          <div class="workspace-banner__metrics">
-            <article>
-              <span>模板编码</span>
-              <strong>{{ activeTemplate.templateCode }}</strong>
-            </article>
-            <article>
-              <span>编辑能力</span>
-              <strong>富文本全模式</strong>
-            </article>
-            <article>
-              <span>引用任务</span>
-              <strong>{{ referenceTasks.length }}</strong>
-            </article>
-            <article>
-              <span>最近更新</span>
-              <strong>{{ activeTemplate.updateTime }}</strong>
-            </article>
-          </div>
-
-          <div class="workspace-banner__actions">
-            <a-button v-if="actionVisibility.canEdit" type="primary" @click="editTemplate">
-              <template #icon><EditOutlined /></template>
-              编辑
-            </a-button>
-            <a-button v-if="actionVisibility.canReuse" @click="duplicateTemplate">
-              <template #icon><CopyOutlined /></template>
-              复用
-            </a-button>
-            <a-button v-if="actionVisibility.canEnable" @click="changeStatus(1)">
-              <template #icon><PlayCircleOutlined /></template>
-              启用
-            </a-button>
-            <a-button v-if="actionVisibility.canDisable" @click="changeStatus(2)">
-              <template #icon><PauseCircleOutlined /></template>
-              停用
-            </a-button>
-            <a-button v-if="actionVisibility.canDelete" danger @click="confirmDelete">
-              <template #icon><DeleteOutlined /></template>
-              删除
-            </a-button>
-          </div>
-        </section>
-
-        <section class="workspace-grid workspace-grid--top">
-          <a-card :bordered="false" class="glass-card" title="模板预览">
-            <div class="template-preview-panel">
-              <div class="template-preview-panel__meta">
-                <span>当前使用默认样本数据渲染模板内容，便于快速查看实际展示效果。</span>
-                <div class="template-preview-panel__tags">
-                  <a-tag color="blue">{{ activeProfile.businessDomain }}</a-tag>
-                  <a-tag color="gold">{{ activeProfile.deliveryType }}</a-tag>
-                  <a-tag>{{ activeProfile.sourceNames.join(' / ') || '待补齐数据源' }}</a-tag>
-                </div>
-              </div>
-              <div class="template-preview-panel__render" v-html="activeTemplatePreviewHtml" />
-            </div>
-          </a-card>
-
-          <a-card :bordered="false" class="glass-card" title="关联资源与引用任务">
-            <a-alert
-              v-if="runningReferenceTasks.length"
-              type="warning"
-              show-icon
-              message="当前模板被运行中任务引用，停用和删除都会受限。"
-              :description="runningReferenceTasks.map((item) => item.taskName).join('、')"
+          <div class="library-command__filters">
+            <a-input
+              v-model:value="filters.keyword"
+              allow-clear
+              placeholder="搜索名称、编码、业务域、数据集"
             />
-            <div class="related-columns">
-              <div class="related-block">
-                <div class="related-block__head">
-                  <strong>关联数据集</strong>
-                  <span>{{ selectedDatasets.length }} 个</span>
-                </div>
-                <div class="dataset-list">
-                  <article v-for="item in selectedDatasets" :key="item.id" class="dataset-card">
-                    <div class="dataset-card__top">
-                      <div>
-                        <strong>{{ item.datasetName }}</strong>
-                        <small>{{ item.sourceName }} · {{ item.queryMode }}</small>
-                      </div>
-                      <StatusTag :value="item.status" type="dataset" />
-                    </div>
-                    <p>{{ item.previewMessage }}</p>
-                    <div class="dataset-card__meta">
-                      <span>样本 {{ item.sampleCount }} 条</span>
-                      <span>引用 {{ item.referenceCount }} 次</span>
-                      <span>更新于 {{ item.updateTime }}</span>
-                    </div>
-                  </article>
-                  <a-empty v-if="!selectedDatasets.length" description="当前模板未绑定数据集" />
-                </div>
-              </div>
+            <a-select
+              v-model:value="filters.status"
+              allow-clear
+              placeholder="状态"
+              :options="statusOptions"
+            />
+            <a-button @click="resetFilters">重置</a-button>
+          </div>
 
-              <div class="related-block">
-                <div class="related-block__head">
-                  <strong>引用任务</strong>
-                  <span>{{ referenceTasks.length }} 个</span>
-                </div>
-                <div class="task-list">
-                  <article v-for="task in referenceTasks" :key="task.id" class="task-card">
-                    <div class="task-card__top">
-                      <strong>{{ task.taskName }}</strong>
-                      <span>{{ task.slaLevel }}</span>
-                    </div>
-                    <p>{{ task.triggerSummary }}</p>
-                    <small>{{ task.taskCode }} · 生效时间 {{ task.effectiveTime }}</small>
-                  </article>
-                  <a-empty
-                    v-if="!referenceTasks.length"
-                    description="当前模板尚未被任务引用，适合作为模板库基底继续沉淀"
-                  />
-                  </div>
+          <div class="library-command__actions">
+            <a-button type="primary" @click="createTemplate">
+              <template #icon>
+                <PlusOutlined />
+              </template>
+              新增模板
+            </a-button>
+          </div>
+        </section>
+
+        <div v-if="isTemplateDetailMode && activeTemplate" class="workspace-stack">
+          <section class="workspace-banner glass-card">
+            <div class="workspace-banner__main">
+              <div class="workspace-banner__title">
+                <span class="workspace-banner__eyebrow">模板详情</span>
+                <h3>{{ activeTemplate.templateName }}</h3>
+                <p>{{ activeProfile.summary }}</p>
+              </div>
+              <div class="workspace-banner__tags">
+                <a-tag color="blue">{{ activeProfile.businessDomain }}</a-tag>
+                <a-tag color="gold">{{ activeProfile.deliveryType }}</a-tag>
+                <StatusTag :value="activeTemplate.status" type="template" />
               </div>
             </div>
-          </a-card>
-        </section>
+
+            <div class="workspace-banner__metrics">
+              <article>
+                <span>模板编码</span>
+                <strong>{{ activeTemplate.templateCode }}</strong>
+              </article>
+              <article>
+                <span>编辑能力</span>
+                <strong>富文本全模式</strong>
+              </article>
+              <article>
+                <span>引用任务</span>
+                <strong>{{ referenceTasks.length }}</strong>
+              </article>
+              <article>
+                <span>最近更新</span>
+                <strong>{{ activeTemplate.updateTime }}</strong>
+              </article>
+            </div>
+
+            <div class="workspace-banner__actions">
+              <a-button v-if="actionVisibility.canEdit" type="primary" @click="editTemplate">
+                <template #icon>
+                  <EditOutlined />
+                </template>
+                编辑
+              </a-button>
+              <a-button v-if="actionVisibility.canReuse" @click="duplicateTemplate">
+                <template #icon>
+                  <CopyOutlined />
+                </template>
+                复用
+              </a-button>
+              <a-button v-if="actionVisibility.canEnable" @click="changeStatus(1)">
+                <template #icon>
+                  <PlayCircleOutlined />
+                </template>
+                启用
+              </a-button>
+              <a-button v-if="actionVisibility.canDisable" @click="changeStatus(2)">
+                <template #icon>
+                  <PauseCircleOutlined />
+                </template>
+                停用
+              </a-button>
+              <a-button v-if="actionVisibility.canDelete" danger @click="confirmDelete">
+                <template #icon>
+                  <DeleteOutlined />
+                </template>
+                删除
+              </a-button>
+            </div>
+          </section>
+
+          <section class="workspace-grid workspace-grid--top">
+            <a-card :bordered="false" class="glass-card" title="模板预览">
+              <div class="template-preview-panel">
+                <div class="template-preview-panel__meta">
+                  <span>当前使用默认样本数据渲染模板内容，便于快速查看实际展示效果。</span>
+                  <div class="template-preview-panel__tags">
+                    <a-tag color="blue">{{ activeProfile.businessDomain }}</a-tag>
+                    <a-tag color="gold">{{ activeProfile.deliveryType }}</a-tag>
+                    <a-tag>{{ activeProfile.sourceNames.join(' / ') || '待补齐数据源' }}</a-tag>
+                  </div>
+                </div>
+                <div class="template-preview-panel__render" v-html="activeTemplatePreviewHtml" />
+              </div>
+            </a-card>
+
+            <a-card :bordered="false" class="glass-card" title="关联资源与引用任务">
+              <a-alert v-if="runningReferenceTasks.length" type="warning" show-icon message="当前模板被运行中任务引用，停用和删除都会受限。"
+                :description="runningReferenceTasks.map((item) => item.taskName).join('、')" />
+              <div class="related-columns">
+                <div class="related-block">
+                  <div class="related-block__head">
+                    <strong>关联数据集</strong>
+                    <span>{{ selectedDatasets.length }} 个</span>
+                  </div>
+                  <div class="dataset-list">
+                    <article v-for="item in selectedDatasets" :key="item.id" class="dataset-card">
+                      <div class="dataset-card__top">
+                        <div>
+                          <strong>{{ item.datasetName }}</strong>
+                          <small>{{ item.sourceName }} · {{ item.queryMode }}</small>
+                        </div>
+                        <StatusTag :value="item.status" type="dataset" />
+                      </div>
+                      <p>{{ item.previewMessage }}</p>
+                      <div class="dataset-card__meta">
+                        <span>样本 {{ item.sampleCount }} 条</span>
+                        <span>引用 {{ item.referenceCount }} 次</span>
+                        <span>更新于 {{ item.updateTime }}</span>
+                      </div>
+                    </article>
+                    <a-empty v-if="!selectedDatasets.length" description="当前模板未绑定数据集" />
+                  </div>
+                </div>
+
+                <div class="related-block">
+                  <div class="related-block__head">
+                    <strong>引用任务</strong>
+                    <span>{{ referenceTasks.length }} 个</span>
+                  </div>
+                  <div class="task-list">
+                    <article v-for="task in referenceTasks" :key="task.id" class="task-card">
+                      <div class="task-card__top">
+                        <strong>{{ task.taskName }}</strong>
+                        <span>{{ task.slaLevel }}</span>
+                      </div>
+                      <p>{{ task.triggerSummary }}</p>
+                      <small>{{ task.taskCode }} · 生效时间 {{ task.effectiveTime }}</small>
+                    </article>
+                    <a-empty v-if="!referenceTasks.length" description="当前模板尚未被任务引用，适合作为模板库基底继续沉淀" />
+                  </div>
+                </div>
+              </div>
+            </a-card>
+          </section>
+        </div>
+
+        <a-card v-else-if="currentListProfiles.length" :bordered="false" class="glass-card template-list-panel">
+          <template #title>
+            <div class="template-list-panel__title">
+              <span>{{ currentListTitle }}</span>
+              <small>{{ selectedLibraryTrail.length ? selectedLibraryTrail.join(' / ') : '当前展示全部模板' }}</small>
+            </div>
+          </template>
+          <template #extra>
+            <span class="sidebar-extra">共 {{ currentListProfiles.length }} 个模板</span>
+          </template>
+
+          <a-table class="template-list-table" :data-source="pagedLibraryProfiles" :pagination="false" row-key="id"
+            size="middle">
+            <a-table-column key="templateName" title="模板名称" :width="260">
+              <template #default="{ record }">
+                <div class="template-list-table__name">
+                  <button type="button" class="template-list-table__link" @click="openTemplateDetail(record.id)">
+                    {{ record.templateName }}
+                  </button>
+                  <small>{{ record.templateCode }}</small>
+                </div>
+              </template>
+            </a-table-column>
+            <a-table-column key="assetCategoryLabel" title="分类" :width="220">
+              <template #default="{ record }">
+                <span>{{ record.assetCategoryLabel }}</span>
+              </template>
+            </a-table-column>
+            <a-table-column key="templateType" title="模板类型" data-index="templateType" :width="120" />
+            <a-table-column key="sourceNames" title="数据集">
+              <template #default="{ record }">
+                <span>{{ record.datasetNames.join(' / ') || '待补齐数据集' }}</span>
+              </template>
+            </a-table-column>
+            <a-table-column key="referenceTaskCount" title="引用任务" :width="96">
+              <template #default="{ record }">
+                <a-button type="link" size="small" class="template-list-table__link-button"
+                  @click="openReferenceTasks(record.id)">
+                  {{ record.referenceTaskCount }}
+                </a-button>
+              </template>
+            </a-table-column>
+            <a-table-column key="status" title="状态" :width="100">
+              <template #default="{ record }">
+                <StatusTag :value="getTemplateById(record.id)?.status ?? 0" type="template" />
+              </template>
+            </a-table-column>
+            <a-table-column key="templateDesc" title="模板说明" :width="260">
+              <template #default="{ record }">
+                <a-tooltip :title="record.templateDesc">
+                  <span class="template-list-table__desc">{{ record.templateDesc }}</span>
+                </a-tooltip>
+              </template>
+            </a-table-column>
+            <!-- <a-table-column key="actions" title="操作" :width="150">
+              <template #default="{ record }">
+                <div class="template-list-table__actions">
+                  <a-button size="small" type="link" @click="openTemplateDetail(record.id)">查看详情</a-button>
+                  <a-button size="small" type="link" @click="loadTemplate(record.id); editTemplate()">编辑</a-button>
+                </div>
+              </template>
+            </a-table-column> -->
+          </a-table>
+
+          <div class="pagination-wrap">
+            <a-pagination size="small" :current="templateListCurrentPage" :page-size="templateListPageSize"
+              :total="currentListProfiles.length" @change="handleTemplateListPageChange" />
+          </div>
+        </a-card>
+
+        <a-card v-else :bordered="false" class="glass-card workspace-empty">
+          <a-empty description="当前筛选条件下暂无模板" />
+        </a-card>
       </div>
     </section>
 
-    <a-drawer
-      v-model:open="editorOpen"
-      :title="editorTitle"
-      placement="right"
-      :width="editorDrawerWidth"
-      class="template-editor-drawer"
-      destroy-on-close
-    >
+    <a-modal v-model:open="editorOpen" :title="editorTitle" :footer="null" :closable="true" :mask-closable="false"
+      width="100vw" wrap-class-name="template-editor-modal-wrap" destroy-on-close @cancel="closeEditor">
       <div class="template-editor-dialog">
-        <section class="editor-capability-grid">
-          <article v-for="card in capabilityCards" :key="card.title" class="editor-capability-card">
-            <component :is="card.icon" />
+        <!--        <section class="editor-capability-grid">-->
+        <!--          <article v-for="card in capabilityCards" :key="card.title" class="editor-capability-card">-->
+        <!--            <component :is="card.icon" />-->
+        <!--            <div>-->
+        <!--              <strong>{{ card.title }}</strong>-->
+        <!--              <p>{{ card.desc }}</p>-->
+        <!--            </div>-->
+        <!--          </article>-->
+        <!--        </section>-->
+
+        <section v-if="isEditorSteppedMode" class="editor-progress-card">
+          <div class="editor-progress-card__head">
             <div>
-              <strong>{{ card.title }}</strong>
-              <p>{{ card.desc }}</p>
+              <strong>{{ editorProgressTitle }}</strong>
+              <span>{{ editorProgressDescription }}</span>
             </div>
-          </article>
+            <a-button v-if="isEditorCreateMode && editorTempSavedAt" size="small" @click="clearEditorTempDraft(true)">
+              清空暂存
+            </a-button>
+          </div>
+          <!-- <a-steps :current="editorCurrentStepIndex" size="small">
+            <a-step v-for="item in editorStepItems" :key="item.key" :title="item.title"
+              :description="item.description" />
+          </a-steps> -->
+          <div class="editor-step-shortcuts">
+            <button v-for="(item, index) in editorStepItems" :key="`${item.key}-shortcut`" type="button"
+              class="editor-step-shortcuts__item"
+              :class="{ 'is-active': editorActiveTab === item.key }"
+              @click="handleEditorTabChange(item.key)">
+              <span>{{ `0${index + 1}` }}</span>
+              <strong>{{ item.title }}</strong>
+            </button>
+          </div>
         </section>
 
-        <a-tabs class="template-editor-tabs">
-          <a-tab-pane key="base" tab="基础数据">
-            <a-form layout="vertical" class="template-editor-form">
-              <div class="template-editor-grid">
-                <a-form-item label="模板名称" required>
-                  <a-input v-model:value="editorForm.templateName" placeholder="请输入模板名称" />
-                </a-form-item>
-                <a-form-item label="模板编码" required>
-                  <a-input v-model:value="editorForm.templateCode" placeholder="请输入模板编码" />
-                </a-form-item>
-              </div>
-
-              <div class="editor-unified-editor-note">
-                <RocketOutlined />
-                <div>
-                  <strong>统一富文本编辑器</strong>
-                  <p>表单、富文本、链接、附件、HTML 输出和源码微调都在同一个编辑器里完成。</p>
+        <section v-show="!isEditorSteppedMode || editorActiveTab === 'base'" class="editor-step-panel">
+          <a-form layout="vertical" class="template-editor-form">
+            <div class="editor-base-layout">
+              <section class="editor-asset-tree-panel">
+                <div class="editor-panel-head">
+                  <strong>分类目录</strong>
+                  <span>{{ datasets.length }} 个数据集</span>
                 </div>
-              </div>
+                <div class="editor-asset-tree">
+                  <template v-for="levelOne in editorCategoryTree" :key="levelOne.key">
+                    <details class="editor-asset-tree__node editor-asset-tree__node--level1" open>
+                      <summary class="editor-asset-tree__summary editor-asset-tree__summary--level1">
+                        <span class="asset-tree-node__badge asset-tree-node__badge--c1">C1</span>
+                        <span class="editor-asset-tree__title">{{ levelOne.title }}</span>
+                        <span class="asset-tree-node__count" v-if="levelOne.datasetCount !== undefined">{{ levelOne.datasetCount }}</span>
+                      </summary>
+                      <template v-for="levelTwo in levelOne.children ?? []" :key="levelTwo.key">
+                        <template v-if="'level' in levelTwo">
+                          <!-- 分类节点 -->
+                          <details class="editor-asset-tree__node editor-asset-tree__node--level2" open>
+                            <summary class="editor-asset-tree__summary editor-asset-tree__summary--level2">
+                              <span class="asset-tree-node__badge asset-tree-node__badge--c2">C2</span>
+                              <span class="editor-asset-tree__subtitle">{{ levelTwo.title }}</span>
+                              <span class="asset-tree-node__count" v-if="(levelTwo as EditorCategoryTreeNode).datasetCount !== undefined">{{ (levelTwo as EditorCategoryTreeNode).datasetCount }}</span>
+                            </summary>
+                            <template v-for="levelThree in levelTwo.children ?? []" :key="levelThree.key">
+                              <template v-if="'level' in levelThree">
+                                <!-- C3 分类节点 -->
+                                <details class="editor-asset-tree__node editor-asset-tree__node--level3" open>
+                                  <summary class="editor-asset-tree__summary editor-asset-tree__summary--level3">
+                                    <span class="asset-tree-node__badge asset-tree-node__badge--c3">C3</span>
+                                    <span class="editor-asset-tree__leaf-title">{{ levelThree.title }}</span>
+                                    <span class="asset-tree-node__count" v-if="(levelThree as EditorCategoryTreeNode).datasetCount !== undefined">{{ (levelThree as EditorCategoryTreeNode).datasetCount }}</span>
+                                  </summary>
+                                  <div class="editor-asset-tree__leaf-group">
+                                    <template v-for="leaf in levelThree.children ?? []" :key="leaf.key">
+                                      <template v-if="'dataset' in leaf">
+                                        <!-- 数据集节点 -->
+                                        <button type="button"
+                                          class="editor-asset-tree__dataset" draggable="true"
+                                          @dragstart="($event) => handleDatasetDragStart($event, leaf.dataset!.id)"
+                                          @dblclick="addDatasetToEditor(leaf.dataset!.id)">
+                                          <strong>{{ leaf.dataset?.datasetName }}</strong>
+                                          <span>{{ leaf.dataset?.sourceName }} · 双击或拖入右侧</span>
+                                        </button>
+                                      </template>
+                                    </template>
+                                  </div>
+                                </details>
+                              </template>
+                              <template v-else-if="'dataset' in levelThree">
+                                <!-- 数据集节点（直接在 C2 下） -->
+                                <div class="editor-asset-tree__leaf-group">
+                                  <button type="button"
+                                    class="editor-asset-tree__dataset" draggable="true"
+                                    @dragstart="($event) => handleDatasetDragStart($event, levelThree.dataset!.id)"
+                                    @dblclick="addDatasetToEditor(levelThree.dataset!.id)">
+                                    <strong>{{ levelThree.dataset?.datasetName }}</strong>
+                                    <span>{{ levelThree.dataset?.sourceName }} · 双击或拖入右侧</span>
+                                  </button>
+                                </div>
+                              </template>
+                            </template>
+                          </details>
+                        </template>
+                        <template v-else-if="'dataset' in levelTwo">
+                          <!-- 数据集节点（直接在 C1 下） -->
+                          <div class="editor-asset-tree__leaf-group">
+                            <button type="button"
+                              class="editor-asset-tree__dataset" draggable="true"
+                              @dragstart="($event) => handleDatasetDragStart($event, levelTwo.dataset!.id)"
+                              @dblclick="addDatasetToEditor(levelTwo.dataset!.id)">
+                              <strong>{{ levelTwo.dataset?.datasetName }}</strong>
+                              <span>{{ levelTwo.dataset?.sourceName }} · 双击或拖入右侧</span>
+                            </button>
+                          </div>
+                        </template>
+                      </template>
+                    </details>
+                  </template>
+                </div>
+              </section>
 
-              <a-form-item label="关联数据集" required>
-                <a-select
-                  v-model:value="editorForm.datasetIds"
-                  mode="multiple"
-                  allow-clear
-                  placeholder="选择模板内容需要绑定的数据集"
-                  :options="datasetOptions"
-                  @change="refreshEditorSample"
-                />
-              </a-form-item>
+              <div class="editor-base-main">
+                <div class="template-editor-grid">
+                  <a-form-item label="模板名称" required>
+                    <a-input v-model:value="editorForm.templateName" placeholder="请输入模板名称" />
+                  </a-form-item>
+                  <a-form-item label="模板编码" required>
+                    <a-input v-model:value="editorForm.templateCode" placeholder="请输入模板编码" />
+                  </a-form-item>
+                  <a-form-item label="模板类型" required>
+                    <a-select v-model:value="editorForm.templateType" :options="templateTypeOptions"
+                      @change="handleEditorTemplateTypeSelect" />
+                  </a-form-item>
+                  <a-form-item v-if="isEditorMessageTemplate" label="附件配置" required>
+                    <a-radio-group 
+                      v-model:value="editorForm.hasAttachment" :options="attachmentOptions"
+                      placeholder="请选择是否有附件" />
+                  </a-form-item>
+                  <a-form-item label="所属分类" required>
+                    <a-tree-select
+                      :value="getAssetCategoryKey(editorForm.assetCategory)"
+                      :tree-data="editorAssetCategoryTreeData"
+                      tree-default-expand-all
+                      allow-clear
+                      placeholder="请选择模板所属分类"
+                      @change="handleEditorAssetCategorySelect" />
+                  </a-form-item>
+                </div>
 
-              <div class="editor-dataset-grid">
-                <article v-for="item in editorSelectedDatasets" :key="item.id" class="editor-dataset-card">
-                  <div>
-                    <strong>{{ item.datasetName }}</strong>
-                    <small>{{ item.sourceName }} · {{ item.queryMode }}</small>
+                <section class="editor-dataset-dropzone" @dragover.prevent @drop="handleDatasetDrop">
+                  <a-form-item label="模板说明" class="template-editor-grid__full">
+                    <a-textarea
+                      v-model:value="editorForm.templateDesc"
+                      :rows="3"
+                      show-count
+                      :maxlength="200"
+                      placeholder="请输入模板用途、适用场景和主要展示内容"
+                    />
+                  </a-form-item>
+                  <div class="editor-panel-head">
+                    <strong>模板数据集</strong>
+                    <span>{{ editorSelectedDatasets.length }} 个已选数据集</span>
                   </div>
-                  <StatusTag :value="item.status" type="dataset" />
-                  <p>{{ item.previewMessage }}</p>
-                </article>
-                <a-empty v-if="!editorSelectedDatasets.length" description="请先选择模板关联数据集" />
+                  <div class="editor-dataset-grid">
+                    <a-popover v-for="item in editorSelectedDatasets" :key="item.id" trigger="hover"
+                      placement="rightTop">
+                      <template #content>
+                        <div class="editor-dataset-field-popover">
+                          <strong>{{ item.datasetName }} 字段</strong>
+                          <ul>
+                            <li v-for="field in getDatasetFieldOptions(item)" :key="field.key">
+                              <span>{{ field.title }}</span>
+                              <em>{{ field.key }} · {{ field.type }}</em>
+                            </li>
+                          </ul>
+                        </div>
+                      </template>
+                      <article class="editor-dataset-card">
+                        <div>
+                          <strong>{{ item.datasetName }}</strong>
+                          <small>{{ item.sourceName }} · {{ item.queryMode }}</small>
+                        </div>
+                        <div class="editor-dataset-card__actions">
+                          <StatusTag :value="item.status" type="dataset" />
+                          <a-button size="small" type="text" danger @click.stop="removeDatasetFromEditor(item.id)">
+                            移除
+                          </a-button>
+                        </div>
+                        <p>{{ item.previewMessage }}</p>
+                      </article>
+                    </a-popover>
+                    <a-empty v-if="!editorSelectedDatasets.length" description="把左侧数据集拖到这里" />
+                  </div>
+                </section>
+              </div>
+            </div>
+          </a-form>
+        </section>
+
+        <section v-show="!isEditorSteppedMode || editorActiveTab === 'template'" class="editor-step-panel">
+          <div v-if="isEditorHtmlTemplate" class="editor-workbench">
+            <section class="editor-workbench__sidebar">
+              <div class="editor-panel-head">
+                <strong>模板生成工具</strong>
+                <a-radio-group v-model:value="editorSidebarMode" size="small">
+                  <a-radio-button value="ai">图片生成</a-radio-button>
+                  <a-radio-button value="binding">数据绑定</a-radio-button>
+                </a-radio-group>
               </div>
 
-              <div class="editor-field-panel">
-                <div class="editor-panel-head">
-                  <strong>字段绑定库</strong>
-                  <a-button size="small" @click="refreshEditorSample">刷新样本</a-button>
+              <div v-show="editorSidebarMode === 'ai'" class="editor-sidebar-panel">
+                <div class="editor-upload-card">
+                  <input ref="editorAiUploadRef" type="file" accept="image/*" class="editor-upload-card__input"
+                    @change="handleEditorAiUploadChange" />
+                  <div class="editor-upload-card__preview">
+                    <img v-if="aiAssistImagePreviewUrl" :src="aiAssistImagePreviewUrl" alt="设计图预览" />
+                    <div v-else class="editor-upload-card__placeholder">
+                      <PictureOutlined />
+                      <span>上传设计图，辅助 AI 生成 HTML</span>
+                    </div>
+                  </div>
+                  <div class="editor-upload-card__actions">
+                    <a-button type="primary" block @click="triggerEditorAiUpload">上传图片</a-button>
+                    <a-button v-if="aiAssistImagePreviewUrl" block @click="clearEditorAiUpload">清空图片</a-button>
+                  </div>
+                  <small>{{ aiAssistImageName || '支持 png、jpg、jpeg、webp' }}</small>
                 </div>
-                <div class="editor-field-list">
-                  <button
-                    v-for="field in editorFieldOptions"
-                    :key="field.key"
-                    type="button"
-                    class="editor-field-chip"
-                    @click="bindEditorField(field.key)"
-                  >
-                    <strong>{{ field.title }}</strong>
-                    <span>{{ field.key }} · {{ field.datasetName }} · {{ field.type }}</span>
-                  </button>
-                  <a-empty v-if="!editorFieldOptions.length" description="暂无可绑定字段" />
-                </div>
-              </div>
-            </a-form>
-          </a-tab-pane>
 
-          <a-tab-pane key="template" tab="模板编辑">
-            <div class="editor-ai-shell">
-              <section class="editor-ai-panel">
-                <div class="editor-panel-head">
-                  <strong>AI 生成 HTML</strong>
-                  <RocketOutlined />
-                </div>
                 <a-form layout="vertical">
-                  <a-form-item label="设计图地址">
-                    <a-input v-model:value="aiAssistForm.designImageUrl" />
-                  </a-form-item>
+                  <!-- <a-form-item label="设计图地址">
+                    <a-input v-model:value="aiAssistForm.designImageUrl" placeholder="可选：填写设计图地址或备注" />
+                  </a-form-item> -->
                   <a-form-item label="页面描述">
-                    <a-textarea v-model:value="aiAssistForm.promptText" :rows="4" />
+                    <a-textarea v-model:value="aiAssistForm.promptText" :rows="5" />
                   </a-form-item>
-                  <a-form-item label="生成轮次">
+                  <!-- <a-form-item label="生成轮次">
                     <a-input-number v-model:value="aiAssistForm.maxRound" :min="1" :max="10" style="width: 100%" />
-                  </a-form-item>
+                  </a-form-item> -->
                 </a-form>
                 <a-button type="primary" block @click="generateEditorHtmlDraft">AI 生成 HTML 草稿</a-button>
 
@@ -1402,191 +2597,285 @@ function confirmDelete(): void {
                     <li v-for="hint in editorReviewHints" :key="hint">{{ hint }}</li>
                   </ul>
                 </div>
+              </div>
 
-                <div class="editor-binding-panel">
+              <div v-show="editorSidebarMode === 'binding'" class="editor-sidebar-panel">
+                <div class="editor-binding-panel editor-binding-panel--stacked">
                   <div class="editor-panel-head">
-                    <strong>基础数据绑定</strong>
-                    <DatabaseOutlined />
+                    <strong>基础信息字段</strong>
+                    <CodeOutlined />
                   </div>
                   <div class="editor-field-list editor-field-list--compact">
-                    <button
-                      v-for="field in editorFieldOptions"
-                      :key="field.key"
-                      type="button"
-                      class="editor-field-chip"
-                      @click="bindEditorField(field.key)"
-                    >
+                    <button v-for="field in editorBaseFieldOptions" :key="field.key" type="button"
+                      class="editor-field-chip" @click="bindEditorField(field.key)">
                       <strong>{{ field.title }}</strong>
                       <span>{{ field.key }} · {{ field.datasetName }}</span>
                     </button>
-                    <a-empty v-if="!editorFieldOptions.length" description="请先在基础数据中选择数据集" />
                   </div>
                 </div>
-              </section>
 
-              <section class="editor-code-panel">
-                <div class="editor-panel-head">
-                  <strong>HTML 粘贴与模板正文</strong>
-                  <span>可直接粘贴 HTML，也可用 AI 生成后继续插入基础数据变量</span>
+                <div class="editor-binding-panel editor-binding-panel--stacked">
+                  <div class="editor-panel-head">
+                    <strong>数据源字段</strong>
+                    <DatabaseOutlined />
+                  </div>
+                  <div class="editor-field-list editor-field-list--compact">
+                    <button v-for="field in editorDatasetFieldOptions" :key="field.key" type="button"
+                      class="editor-field-chip" @click="bindEditorField(field.key)">
+                      <strong>{{ field.title }}</strong>
+                      <span>{{ field.key }} · {{ field.datasetName }}</span>
+                    </button>
+                    <a-empty v-if="!editorDatasetFieldOptions.length" description="请先在上一步选择数据集" />
+                  </div>
                 </div>
+              </div>
+            </section>
 
-                <a-textarea
-                  v-model:value="editorForm.htmlContent"
-                  :rows="8"
-                  placeholder="在这里粘贴产品经理提供的 HTML 模板，点击“应用 HTML”后进入可视化编辑区"
-                />
-                <div class="html-source-actions">
-                  <a-button @click="applyHtmlSourceToEditor">
-                    <template #icon><CodeOutlined /></template>
-                    应用 HTML
+            <section class="editor-workbench__canvas">
+              <div class="editor-panel-head">
+                <strong>HTML 预览与编辑</strong>
+                <div class="editor-preview-switch">
+                  <a-button size="small" :type="editorCanvasMode === 'desktop' ? 'primary' : 'default'"
+                    @click="setEditorCanvasMode('desktop')">
+                    电脑端
+                  </a-button>
+                  <a-button size="small" :type="editorCanvasMode === 'mobile' ? 'primary' : 'default'"
+                    @click="setEditorCanvasMode('mobile')">
+                    手机端
+                  </a-button>
+                  <a-button size="small" :type="editorCanvasMode === 'raw' ? 'primary' : 'default'"
+                    @click="setEditorCanvasMode('raw')">
+                    原始代码
                   </a-button>
                 </div>
+              </div>
 
+              <div v-show="editorCanvasMode === 'raw'" class="editor-code-panel editor-code-panel--full">
+                <div class="editor-panel-head">
+                  <strong>原始 HTML 代码</strong>
+                  <span>适合直接粘贴、批量调整和快速替换</span>
+                </div>
+                <a-textarea v-model:value="editorForm.htmlContent" :rows="22" placeholder="在这里直接编辑 HTML 源码" />
+                <div class="html-source-actions">
+                  <a-button @click="applyHtmlSourceToEditor">
+                    <template #icon>
+                      <CodeOutlined />
+                    </template>
+                    同步到可视化预览
+                  </a-button>
+                </div>
+              </div>
+
+              <div v-show="editorCanvasMode !== 'raw'" class="editor-visual-panel">
                 <div class="rich-editor-toolbar">
-                  <a-select
-                    size="small"
-                    value="p"
-                    style="width: 112px"
-                    @change="(value: unknown) => applyBlockFormat(String(value))"
-                  >
+                  <a-select size="small" value="p" style="width: 112px"
+                    @change="(value: unknown) => applyBlockFormat(String(value))">
                     <a-select-option value="p">正文</a-select-option>
                     <a-select-option value="h2">标题</a-select-option>
                     <a-select-option value="blockquote">引用</a-select-option>
                   </a-select>
                   <a-tooltip title="加粗">
                     <a-button size="small" @click="applyRichTextCommand('bold')">
-                      <template #icon><BoldOutlined /></template>
+                      <template #icon>
+                        <BoldOutlined />
+                      </template>
                     </a-button>
                   </a-tooltip>
                   <a-tooltip title="斜体">
                     <a-button size="small" @click="applyRichTextCommand('italic')">
-                      <template #icon><ItalicOutlined /></template>
+                      <template #icon>
+                        <ItalicOutlined />
+                      </template>
                     </a-button>
                   </a-tooltip>
                   <a-tooltip title="无序列表">
                     <a-button size="small" @click="applyRichTextCommand('insertUnorderedList')">
-                      <template #icon><UnorderedListOutlined /></template>
+                      <template #icon>
+                        <UnorderedListOutlined />
+                      </template>
                     </a-button>
                   </a-tooltip>
                   <a-tooltip title="有序列表">
                     <a-button size="small" @click="applyRichTextCommand('insertOrderedList')">
-                      <template #icon><OrderedListOutlined /></template>
+                      <template #icon>
+                        <OrderedListOutlined />
+                      </template>
                     </a-button>
                   </a-tooltip>
                   <a-tooltip title="左对齐">
                     <a-button size="small" @click="applyRichTextCommand('justifyLeft')">
-                      <template #icon><AlignLeftOutlined /></template>
+                      <template #icon>
+                        <AlignLeftOutlined />
+                      </template>
                     </a-button>
                   </a-tooltip>
                   <a-tooltip title="居中">
                     <a-button size="small" @click="applyRichTextCommand('justifyCenter')">
-                      <template #icon><AlignCenterOutlined /></template>
+                      <template #icon>
+                        <AlignCenterOutlined />
+                      </template>
                     </a-button>
                   </a-tooltip>
                   <a-tooltip title="右对齐">
                     <a-button size="small" @click="applyRichTextCommand('justifyRight')">
-                      <template #icon><AlignRightOutlined /></template>
+                      <template #icon>
+                        <AlignRightOutlined />
+                      </template>
                     </a-button>
                   </a-tooltip>
                   <a-tooltip title="插入链接">
                     <a-button size="small" @click="insertRichTextLink">
-                      <template #icon><LinkOutlined /></template>
+                      <template #icon>
+                        <LinkOutlined />
+                      </template>
                     </a-button>
                   </a-tooltip>
                   <a-tooltip title="插入表格">
                     <a-button size="small" @click="insertRichTextTable">
-                      <template #icon><BorderlessTableOutlined /></template>
+                      <template #icon>
+                        <BorderlessTableOutlined />
+                      </template>
                     </a-button>
                   </a-tooltip>
                   <a-tooltip title="图片快照占位">
                     <a-button size="small" @click="insertImagePlaceholder">
-                      <template #icon><PictureOutlined /></template>
+                      <template #icon>
+                        <PictureOutlined />
+                      </template>
                     </a-button>
                   </a-tooltip>
                   <a-tooltip title="源码片段">
                     <a-button size="small" @click="applyRichTextCommand('formatBlock', 'pre')">
-                      <template #icon><CodeOutlined /></template>
+                      <template #icon>
+                        <CodeOutlined />
+                      </template>
                     </a-button>
                   </a-tooltip>
                 </div>
 
-                <div
-                  ref="editorRichTextRef"
-                  class="rich-template-editor"
-                  contenteditable="true"
-                  @input="syncRichTextContent"
-                />
-              </section>
-            </div>
-          </a-tab-pane>
-
-          <a-tab-pane key="preview" tab="预览图片">
-            <div class="editor-preview-shell">
-              <section class="editor-sample-panel">
-                <div class="editor-panel-head">
-                  <strong>预览样本 JSON</strong>
-                  <a-button type="primary" @click="runEditorPreview">
-                    <template #icon><EyeOutlined /></template>
-                    执行预览
-                  </a-button>
+                <div class="editor-canvas-frame" :class="`is-${editorCanvasMode}`">
+                  <div class="editor-canvas-frame__label">
+                    {{ editorCanvasMode === 'mobile' ? '手机端预览（可编辑）' : '电脑端预览（可编辑）' }}
+                  </div>
+                  <div ref="editorRichTextRef" class="rich-template-editor rich-template-editor--workbench"
+                    contenteditable="true" @input="syncRichTextContent" />
                 </div>
-                <a-textarea v-model:value="editorPreviewSampleText" :rows="16" />
-              </section>
+              </div>
+            </section>
+          </div>
 
-              <section class="editor-render-panel">
-                <div class="editor-panel-head">
-                  <strong>渲染结果</strong>
-                  <a-button @click="downloadPreviewImage">
-                    <template #icon><DownloadOutlined /></template>
-                    下载图片
-                  </a-button>
+          <div v-else class="editor-workbench editor-workbench--message">
+            <section class="editor-workbench__sidebar">
+              <div class="editor-panel-head">
+                <strong>数据绑定</strong>
+                <span>点击字段变量可插入到右侧消息正文。</span>
+              </div>
+
+              <div class="editor-sidebar-panel">
+                <div class="editor-binding-panel editor-binding-panel--stacked">
+                  <div class="editor-panel-head">
+                    <strong>基础信息字段</strong>
+                    <CodeOutlined />
+                  </div>
+                  <div class="editor-field-list editor-field-list--compact">
+                    <button v-for="field in editorBaseFieldOptions" :key="field.key" type="button"
+                      class="editor-field-chip" @click="bindEditorField(field.key)">
+                      <strong>{{ field.title }}</strong>
+                      <span>{{ field.key }} · {{ field.datasetName }}</span>
+                    </button>
+                  </div>
                 </div>
-                <div
-                  v-if="editorPreviewHtml"
-                  ref="editorPreviewRenderRef"
-                  class="editor-preview-render"
-                  v-html="editorPreviewHtml"
-                />
-                <a-empty v-else description="执行预览后在这里查看渲染结果" />
-              </section>
-            </div>
 
-            <div class="editor-warning-list">
-              <a-alert
-                v-for="warning in editorPreviewWarnings"
-                :key="warning"
-                type="warning"
-                show-icon
-                :message="warning"
-              />
-              <a-alert
-                v-if="editorPreviewPassed"
-                type="success"
-                show-icon
-                message="模板预览通过，可以下载为图片。"
-              />
-              <a-alert
-                v-else-if="editorPreviewHtml"
-                type="info"
-                show-icon
-                message="已生成预览内容，可先下载图片；字段告警建议在发布前处理。"
-              />
-              <a-alert
-                v-if="editorImageSnapshotReady"
-                type="success"
-                show-icon
-                message="图片已生成，编辑器配置会记录本次图片输出能力。"
-              />
-            </div>
-          </a-tab-pane>
-        </a-tabs>
+                <div class="editor-binding-panel editor-binding-panel--stacked">
+                  <div class="editor-panel-head">
+                    <strong>数据源字段</strong>
+                    <DatabaseOutlined />
+                  </div>
+                  <div class="editor-field-list editor-field-list--compact">
+                    <button v-for="field in editorDatasetFieldOptions" :key="field.key" type="button"
+                      class="editor-field-chip" @click="bindEditorField(field.key)">
+                      <strong>{{ field.title }}</strong>
+                      <span>{{ field.key }} · {{ field.datasetName }}</span>
+                    </button>
+                    <a-empty v-if="!editorDatasetFieldOptions.length" description="请先在上一步选择数据集" />
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section class="editor-workbench__canvas">
+              <div class="editor-panel-head">
+                <strong>消息正文</strong>
+                <span>适用于短信、站内信、摘要通知等纯文本场景。</span>
+              </div>
+              <div class="editor-message-panel">
+                <a-textarea ref="editorMessageTextareaRef" v-model:value="editorForm.htmlContent" :rows="24"
+                  placeholder="请输入消息正文，支持插入 {{fieldKey}} 变量占位" />
+              </div>
+            </section>
+          </div>
+        </section>
+
+        <section v-show="!isEditorSteppedMode || editorActiveTab === 'preview'" class="editor-step-panel">
+          <div class="editor-step-panel__head">
+            <strong>{{ isEditorSteppedMode ? '步骤 3 · 预览校验' : '预览图片' }}</strong>
+            <span>用样本数据检查变量绑定和图片输出效果。</span>
+          </div>
+          <div class="editor-preview-shell">
+            <section class="editor-sample-panel">
+              <div class="editor-panel-head">
+                <strong>预览样本 JSON</strong>
+                <a-button type="primary" @click="runEditorPreview">
+                  <template #icon>
+                    <EyeOutlined />
+                  </template>
+                  执行预览
+                </a-button>
+              </div>
+              <a-textarea v-model:value="editorPreviewSampleText" :rows="16" />
+            </section>
+
+            <section class="editor-render-panel">
+              <div class="editor-panel-head">
+                <strong>渲染结果</strong>
+                <a-button @click="downloadPreviewImage">
+                  <template #icon>
+                    <DownloadOutlined />
+                  </template>
+                  下载图片
+                </a-button>
+              </div>
+              <div v-if="editorPreviewHtml" ref="editorPreviewRenderRef" class="editor-preview-render"
+                v-html="editorPreviewHtml" />
+              <a-empty v-else description="执行预览后在这里查看渲染结果" />
+            </section>
+          </div>
+
+          <div class="editor-warning-list">
+            <a-alert v-for="warning in editorPreviewWarnings" :key="warning" type="warning" show-icon
+              :message="warning" />
+            <a-alert v-if="editorPreviewPassed" type="success" show-icon message="模板预览通过，可以下载为图片。" />
+            <a-alert v-else-if="editorPreviewHtml" type="info" show-icon message="已生成预览内容，可先下载图片；字段告警建议在发布前处理。" />
+            <a-alert v-if="editorImageSnapshotReady" type="success" show-icon message="图片已生成，编辑器配置会记录本次图片输出能力。" />
+          </div>
+        </section>
 
         <div class="template-editor-actions">
-          <a-button @click="closeEditor">取消</a-button>
-          <a-button type="primary" @click="saveEditor">保存</a-button>
+          <div v-if="editorActionHint" class="template-editor-actions__meta">
+            <span>{{ editorActionHint }}</span>
+          </div>
+          <div class="template-editor-actions__buttons">
+            <a-button @click="closeEditor">取消</a-button>
+            <a-button v-if="isEditorCreateMode" @click="saveEditorTempDraft">暂存</a-button>
+            <a-button v-if="editorCanGoPrevious" @click="goToPreviousEditorStep">上一步</a-button>
+            <a-button v-if="editorCanGoNext" @click="goToNextEditorStep">下一步</a-button>
+            <a-button v-if="!isEditorCreateMode || !editorCanGoNext" type="primary" @click="saveEditor">
+              {{ isEditorCreateMode ? '保存到模板库' : '保存' }}
+            </a-button>
+          </div>
         </div>
       </div>
-    </a-drawer>
+    </a-modal>
   </div>
 </template>
 
@@ -1602,6 +2891,13 @@ function confirmDelete(): void {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.library-content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
 }
 
 .template-library-page :deep(.glass-card) {
@@ -1623,25 +2919,46 @@ function confirmDelete(): void {
 
 .library-command {
   display: grid;
-  grid-template-columns: minmax(250px, 0.9fr) minmax(360px, 1fr) auto;
+  grid-template-columns: minmax(220px, 0.7fr) minmax(420px, 1fr) auto;
   gap: 12px;
   align-items: center;
   padding: 14px 16px;
-  background:
-    linear-gradient(135deg, rgba(255, 250, 245, 0.92), rgba(244, 249, 255, 0.94)),
+  background: linear-gradient(135deg, rgba(255, 250, 245, 0.92), rgba(244, 249, 255, 0.94)),
     #fff;
+}
+
+.library-command__main h3 {
+  margin: 0;
+  color: var(--tpl-ink);
+  font-size: 20px;
+  line-height: 1.25;
+}
+
+.library-command__main p {
+  margin: 6px 0 0;
+  color: var(--tpl-ink-soft);
+  font-size: 13px;
+}
+
+.library-command__filters {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.library-command__filters :deep(.ant-input-affix-wrapper) {
+  width: 250px;
+}
+
+.library-command__filters :deep(.ant-select) {
+  width: 120px;
 }
 
 .library-command__actions {
   display: flex;
   justify-content: flex-end;
-}
-
-.library-command__main h2 {
-  margin: 8px 0 0;
-  color: var(--tpl-ink);
-  font-size: 20px;
-  line-height: 1.25;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
 .hero-eyebrow,
@@ -1721,16 +3038,159 @@ function confirmDelete(): void {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  position: sticky;
+  top: 0;
 }
 
-.sidebar-card {
+.asset-tree-card {
   overflow: visible;
 }
 
-.sidebar-card :deep(.ant-card-body) {
+.asset-tree-card__title {
   display: flex;
   flex-direction: column;
+  gap: 4px;
+}
+
+.asset-tree-card__title small {
+  color: #7b8aa0;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.asset-tree-card__toolbar {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.asset-tree-card__summary {
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: #f7faff;
+}
+
+.asset-tree-card__summary span {
+  display: block;
+  color: #7a8ba1;
+  font-size: 12px;
+}
+
+.asset-tree-card__summary strong {
+  display: block;
+  margin-top: 6px;
+  color: #14213d;
+}
+
+.asset-tree-card :deep(.ant-card-body) {
+  height: auto;
+  overflow: visible;
+}
+
+.asset-tree-card :deep(.ant-tree) {
+  background: transparent;
+}
+
+.asset-tree-card :deep(.ant-tree .ant-tree-title) {
+  display: block;
+}
+
+.asset-tree-card :deep(.ant-tree .ant-tree-node-content-wrapper) {
+  border-radius: 8px;
+}
+
+.asset-tree-card :deep(.ant-tree .ant-tree-node-selected) {
+  background: rgba(23, 107, 248, 0.12) !important;
+  color: #176bf8;
+}
+
+.asset-tree-node {
+  display: inline-flex;
+  align-items: center;
   gap: 10px;
+  min-width: 0;
+}
+
+.asset-tree-node__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 8px;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  box-shadow: 0 4px 10px rgba(31, 42, 68, 0.1);
+}
+
+.asset-tree-node__badge--c1 {
+  background: linear-gradient(180deg, #2f3440 0%, #222733 100%);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.asset-tree-node__badge--c2 {
+  background: linear-gradient(180deg, #4c5466 0%, #3f4657 100%);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.asset-tree-node__badge--c3 {
+  background: linear-gradient(180deg, #6a7288 0%, #5b6479 100%);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.asset-tree-node__label {
+  min-width: 0;
+  color: #1a1a38;
+  font-weight: 500;
+}
+
+.asset-tree-node__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: #e6f4ff;
+  color: #1890ff;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.asset-tree-node__template-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #e9905e 0%, #bf5b2a 100%);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.asset-tree-node__template-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+
+.asset-tree-node__template-copy small {
+  color: #74839a;
+  font-size: 11px;
+  line-height: 1.2;
 }
 
 .dataset-list,
@@ -1772,14 +3232,93 @@ function confirmDelete(): void {
   gap: 12px;
 }
 
+.workspace-empty {
+  min-height: 320px;
+}
+
+.workspace-empty :deep(.ant-card-body) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 320px;
+}
+
+.template-list-panel__title {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.template-list-panel__title small {
+  color: #74839a;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.template-list-table :deep(.ant-table-thead > tr > th) {
+  background: #f7faff;
+  color: #5f7392;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.template-list-table :deep(.ant-table-tbody > tr > td) {
+  vertical-align: top;
+}
+
+.template-list-table__name {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.template-list-table__name small {
+  color: #74839a;
+  font-size: 12px;
+}
+
+.template-list-table__link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--tpl-ink);
+  text-align: left;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.template-list-table__link-button {
+  padding: 0;
+}
+
+.template-list-table__desc {
+  display: -webkit-box;
+  overflow: hidden;
+  color: #607089;
+  line-height: 1.6;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.template-list-table__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.pagination-wrap {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
 .workspace-banner {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(310px, 360px) auto;
   gap: 12px;
   align-items: center;
   padding: 14px;
-  background:
-    linear-gradient(135deg, rgba(255, 250, 245, 0.92), rgba(244, 249, 255, 0.92)),
+  background: linear-gradient(135deg, rgba(255, 250, 245, 0.92), rgba(244, 249, 255, 0.92)),
     #fff;
 }
 
@@ -1880,7 +3419,7 @@ function confirmDelete(): void {
   gap: 12px;
 }
 
-.ant-alert + .related-columns {
+.ant-alert+.related-columns {
   margin-top: 10px;
 }
 
@@ -1915,12 +3454,103 @@ function confirmDelete(): void {
   flex-direction: column;
   gap: 12px;
   min-width: 0;
+  min-height: calc(100vh - 180px);
+}
+
+.editor-progress-card {
+  padding: 12px;
+  border: 1px solid rgba(23, 100, 255, 0.14);
+  border-radius: 8px;
+  background: linear-gradient(135deg, #f8fbff, #fff9f3);
+}
+
+.editor-progress-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.editor-progress-card__head strong {
+  color: var(--tpl-ink);
+}
+
+.editor-progress-card__head span {
+  display: block;
+  margin-top: 4px;
+  color: #74839a;
+  font-size: 12px;
+}
+
+.editor-step-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.editor-step-shortcuts__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid rgba(23, 100, 255, 0.14);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--tpl-ink);
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.editor-step-shortcuts__item span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: rgba(23, 100, 255, 0.08);
+  color: var(--tpl-brand);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.editor-step-shortcuts__item strong {
+  color: inherit;
+  font-size: 13px;
+}
+
+.editor-step-shortcuts__item:hover {
+  border-color: rgba(23, 100, 255, 0.28);
+  transform: translateY(-1px);
+}
+
+.editor-step-shortcuts__item.is-active {
+  border-color: rgba(191, 91, 42, 0.28);
+  background: linear-gradient(135deg, rgba(191, 91, 42, 0.08), rgba(255, 255, 255, 0.96));
+  box-shadow: 0 10px 22px rgba(20, 36, 62, 0.06);
 }
 
 .editor-capability-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
+}
+
+:deep(.message-template-preview) {
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #f8fbff, #ffffff);
+  box-shadow: inset 0 0 0 1px rgba(23, 100, 255, 0.08);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: 'Microsoft YaHei', 'PingFang SC', sans-serif;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--tpl-ink);
 }
 
 .editor-capability-card,
@@ -1975,14 +3605,203 @@ function confirmDelete(): void {
   line-height: 1.5;
 }
 
-.template-editor-tabs :deep(.ant-tabs-nav) {
-  margin-bottom: 12px;
+.editor-step-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.editor-step-panel+.editor-step-panel {
+  margin-top: 4px;
+}
+
+.editor-step-panel__head strong {
+  color: var(--tpl-ink);
+}
+
+.editor-step-panel__head span {
+  display: block;
+  margin-top: 4px;
+  color: #74839a;
+  font-size: 12px;
 }
 
 .template-editor-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0 14px;
+}
+
+.template-editor-grid__full {
+  margin-bottom: 12px;
+}
+
+.editor-base-layout {
+  display: grid;
+  grid-template-columns: minmax(200px, 0.48fr) minmax(0, 1.52fr);
+  gap: 12px;
+  margin-top: 12px;
+  align-items: stretch;
+}
+
+.editor-base-main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.editor-asset-tree-panel,
+.editor-dataset-dropzone {
+  padding: 12px;
+  border: 1px solid var(--tpl-line);
+  border-radius: 8px;
+  background: #fbfdff;
+}
+
+.editor-asset-tree-panel {
+  display: flex;
+  flex-direction: column;
+}
+
+.editor-asset-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+  min-height: 520px;
+  max-height: 620px;
+  overflow: auto;
+}
+
+.editor-asset-tree__node,
+.editor-asset-tree__leaf-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.editor-asset-tree__node {
+  padding: 10px 12px;
+  border: 1px solid rgba(23, 100, 255, 0.08);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.editor-asset-tree__node--level2,
+.editor-asset-tree__node--level3 {
+  margin-left: 12px;
+  padding-left: 12px;
+  border-left: 1px dashed rgba(23, 100, 255, 0.18);
+}
+
+.editor-asset-tree__summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.editor-asset-tree__summary::-webkit-details-marker {
+  display: none;
+}
+
+.editor-asset-tree__summary::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid #7e8da5;
+  border-bottom: 2px solid #7e8da5;
+  transform: rotate(-45deg);
+  transition: transform 0.2s ease;
+}
+
+.editor-asset-tree__node[open]>.editor-asset-tree__summary::before {
+  transform: rotate(45deg);
+}
+
+.editor-asset-tree__title,
+.editor-asset-tree__subtitle,
+.editor-asset-tree__leaf-title {
+  color: var(--tpl-ink);
+}
+
+.editor-asset-tree__title {
+  font-weight: 700;
+}
+
+.editor-asset-tree__subtitle {
+  font-weight: 600;
+}
+
+.editor-asset-tree__leaf-title {
+  color: #74839a;
+  font-size: 12px;
+}
+
+.editor-asset-tree__leaf-group {
+  margin-top: 2px;
+}
+
+.editor-asset-tree__dataset {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--tpl-line);
+  border-radius: 8px;
+  background: linear-gradient(135deg, #fff9f3, #f7fbff);
+  color: inherit;
+  text-align: left;
+  cursor: grab;
+}
+
+.editor-asset-tree__dataset strong {
+  color: var(--tpl-ink);
+}
+
+.editor-asset-tree__dataset span {
+  color: #74839a;
+  font-size: 12px;
+}
+
+.editor-dataset-dropzone {
+  min-height: 520px;
+}
+
+.editor-dataset-field-popover {
+  min-width: 280px;
+}
+
+.editor-dataset-field-popover strong {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--tpl-ink);
+}
+
+.editor-dataset-field-popover ul {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.editor-dataset-field-popover li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.editor-dataset-field-popover span {
+  color: var(--tpl-ink);
+}
+
+.editor-dataset-field-popover em {
+  color: #74839a;
+  font-style: normal;
+  font-size: 12px;
 }
 
 .editor-unified-editor-note {
@@ -2021,10 +3840,17 @@ function confirmDelete(): void {
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px 10px;
   padding: 10px 12px;
+  cursor: default;
 }
 
 .editor-dataset-card p {
   grid-column: 1 / -1;
+}
+
+.editor-dataset-card__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .editor-dataset-card small,
@@ -2139,11 +3965,92 @@ function confirmDelete(): void {
   background: rgba(191, 91, 42, 0.05);
 }
 
-.editor-ai-shell,
+.editor-workbench,
 .editor-preview-shell {
   display: grid;
-  grid-template-columns: minmax(280px, 0.8fr) minmax(0, 1.2fr);
+  grid-template-columns: minmax(260px, 0.34fr) minmax(0, 1fr);
   gap: 12px;
+}
+
+.editor-workbench--message {
+  align-items: stretch;
+}
+
+.editor-workbench__sidebar,
+.editor-workbench__canvas {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.editor-sidebar-panel,
+.editor-render-rule-card,
+.editor-visual-panel,
+.editor-upload-card,
+.editor-message-panel {
+  padding: 12px;
+  border: 1px solid var(--tpl-line);
+  border-radius: 8px;
+  background: #fbfdff;
+}
+
+.editor-preview-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.editor-upload-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.editor-upload-card__input {
+  display: none;
+}
+
+.editor-upload-card__preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 160px;
+  overflow: hidden;
+  border: 1px dashed rgba(23, 100, 255, 0.28);
+  border-radius: 8px;
+  background: linear-gradient(180deg, #fff, #f5f9ff);
+}
+
+.editor-upload-card__preview img {
+  display: block;
+  width: 100%;
+  max-height: 240px;
+  object-fit: contain;
+}
+
+.editor-upload-card__placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  color: #74839a;
+  text-align: center;
+}
+
+.editor-upload-card__placeholder :deep(.anticon) {
+  color: #176bf8;
+  font-size: 24px;
+}
+
+.editor-upload-card__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.editor-upload-card small {
+  color: #74839a;
+  font-size: 12px;
 }
 
 .editor-review-hints {
@@ -2162,6 +4069,12 @@ function confirmDelete(): void {
   border-top: 1px solid var(--tpl-line);
 }
 
+.editor-binding-panel--stacked {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
 .editor-field-list--compact {
   grid-template-columns: 1fr;
   max-height: 260px;
@@ -2172,6 +4085,32 @@ function confirmDelete(): void {
   display: flex;
   justify-content: flex-end;
   margin: 8px 0 10px;
+}
+
+.editor-code-panel--full {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.editor-canvas-frame {
+  padding: 16px;
+  border: 1px solid var(--tpl-line);
+  border-radius: 8px;
+  background:
+    linear-gradient(180deg, rgba(245, 249, 255, 0.92), rgba(255, 249, 243, 0.66)),
+    #fff;
+}
+
+.editor-canvas-frame__label {
+  margin-bottom: 10px;
+  color: #74839a;
+  font-size: 12px;
+}
+
+.editor-canvas-frame.is-mobile .rich-template-editor--workbench {
+  max-width: 390px;
+  margin: 0 auto;
 }
 
 .rich-editor-toolbar {
@@ -2194,6 +4133,13 @@ function confirmDelete(): void {
   color: var(--tpl-ink);
   outline: none;
   overflow: auto;
+}
+
+.rich-template-editor--workbench {
+  min-height: 560px;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 6px 18px rgba(20, 36, 62, 0.06);
 }
 
 .rich-template-editor:focus {
@@ -2274,22 +4220,54 @@ function confirmDelete(): void {
   background: linear-gradient(180deg, #fff, #f7fbff);
 }
 
+:deep(.editor-preview-content-shell) {
+  min-height: 332px;
+}
+
 .editor-warning-list {
   margin-top: 12px;
 }
 
-:global(.template-editor-drawer .ant-drawer-body) {
-  padding-bottom: 24px;
-  max-height: calc(100vh - 120px);
+:global(.template-editor-modal-wrap .ant-modal) {
+  max-width: 100vw;
+  width: 100vw !important;
+  margin: 0;
+  padding-bottom: 0;
+  top: 0;
+}
+
+:global(.template-editor-modal-wrap .ant-modal-content) {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  border-radius: 0;
+}
+
+:global(.template-editor-modal-wrap .ant-modal-body) {
+  flex: 1;
   overflow: auto;
+  padding-bottom: 24px;
 }
 
 .template-editor-actions {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
   gap: 12px;
   padding-top: 12px;
   border-top: 1px solid var(--tpl-line);
+}
+
+.template-editor-actions__meta {
+  color: #74839a;
+  font-size: 12px;
+}
+
+.template-editor-actions__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 12px;
 }
 
 :deep(.modal-render-card),
@@ -2392,6 +4370,19 @@ function confirmDelete(): void {
   gap: 10px;
 }
 
+:deep(.ai-modal-template__figure) {
+  margin: 0;
+  overflow: hidden;
+  border-radius: 8px;
+}
+
+:deep(.ai-modal-template__figure img) {
+  display: block;
+  width: 100%;
+  max-height: 220px;
+  object-fit: cover;
+}
+
 :deep(.ai-modal-template__metrics article) {
   padding: 12px;
   border: 1px solid rgba(191, 91, 42, 0.16);
@@ -2486,34 +4477,38 @@ function confirmDelete(): void {
   .workspace-grid,
   .related-columns,
   .template-editor-grid,
+  .editor-base-layout,
   .editor-capability-grid,
   .editor-dataset-grid,
   .editor-field-list,
   .editor-builder-shell,
-  .editor-ai-shell,
+  .editor-workbench,
   .editor-preview-shell {
     grid-template-columns: 1fr;
     overflow: visible;
   }
 
   .library-sidebar {
+    position: static;
     overflow: visible;
   }
 
-  .sidebar-card,
-  .workspace-grid > .glass-card {
+  .asset-tree-card,
+  .workspace-grid>.glass-card {
     overflow: visible;
   }
 
-  .sidebar-card :deep(.ant-card-body),
-  .workspace-grid > .glass-card :deep(.ant-card-body) {
+  .asset-tree-card :deep(.ant-card-body),
+  .workspace-grid>.glass-card :deep(.ant-card-body) {
     height: auto;
     overflow: visible;
   }
 }
 
 @media (max-width: 1180px) {
+
   .hero-summary,
+  .editor-step-shortcuts,
   .toolbar-grid,
   .profile-matrix,
   .workspace-banner__metrics,
@@ -2528,10 +4523,23 @@ function confirmDelete(): void {
     flex-direction: column;
     align-items: flex-start;
   }
+
+  .template-editor-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .template-editor-actions__buttons {
+    justify-content: flex-start;
+  }
 }
 
 @media (max-width: 720px) {
-  .library-command__main h2 {
+  .asset-tree-card__toolbar {
+    flex-direction: column;
+  }
+
+  .library-command__main h3 {
     font-size: 18px;
   }
 

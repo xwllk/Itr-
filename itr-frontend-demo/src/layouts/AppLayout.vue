@@ -28,18 +28,23 @@ const router = useRouter();
 const pageTitle = appStore.useBreadcrumbTitle();
 
 const menuGroups = [
-  {
-    key: 'overview',
-    label: '总览',
-    items: [{ key: '/dashboard', icon: DashboardOutlined, label: '运行总览' }]
-  },
+  // {
+  //   key: 'overview',
+  //   label: '总览',
+  //   items: [{ key: '/dashboard', icon: DashboardOutlined, label: '运行总览' }]
+  // },
   {
     key: 'config',
-    label: '配置中心',
+    label: '基础配置中心',
     items: [
       { key: '/data-sources', icon: ApiOutlined, label: '数据源管理' },
       { key: '/datasets', icon: DatabaseOutlined, label: '数据集管理' },
-      { key: '/channels', icon: AppstoreOutlined, label: '推送渠道管理' },
+      { key: '/channels', icon: AppstoreOutlined, label: '推送渠道管理' }
+    ]
+  },{
+    key: 'config',
+    label: '模版任务管理',
+    items: [
       { key: '/templates', icon: NotificationOutlined, label: '内容模板库' },
       { key: '/tasks', icon: DeploymentUnitOutlined, label: '推送任务管理' }
     ]
@@ -57,9 +62,10 @@ const menuGroups = [
   // },
   {
     key: 'analysis',
-    label: '运营分析',
+    label: '任务监控与分析',
     items: [
       { key: '/monitor-analytics', icon: BarChartOutlined, label: '任务监控分析' },
+      { key: '/itr-task-monitor', icon: MonitorOutlined, label: 'ITR任务监控' },
       { key: '/chat', icon: CommentOutlined, label: '智能问数' }
     ]
   }
@@ -86,13 +92,7 @@ const navigate = ({ key }: { key: string }) => {
 
 <template>
   <a-layout class="app-shell">
-    <a-layout-sider
-      class="app-sider"
-      :collapsed="appStore.collapsed"
-      :trigger="null"
-      collapsible
-      width="252"
-    >
+    <a-layout-sider class="app-sider" :collapsed="appStore.collapsed" :trigger="null" collapsible width="252">
       <div class="brand-panel">
         <div class="brand-panel__badge">ITR</div>
         <div v-if="!appStore.collapsed" class="brand-panel__content">
@@ -100,13 +100,7 @@ const navigate = ({ key }: { key: string }) => {
           <span>任务编排与数据监控</span>
         </div>
       </div>
-      <a-menu
-        theme="dark"
-        mode="inline"
-        :selected-keys="selectedKeys"
-        :items="menuItems"
-        @click="navigate"
-      />
+      <a-menu theme="light" mode="inline" :selected-keys="selectedKeys" :items="menuItems" @click="navigate" />
     </a-layout-sider>
     <a-layout>
       <a-layout-header class="app-header">
@@ -145,14 +139,16 @@ const navigate = ({ key }: { key: string }) => {
 .app-shell {
   min-height: 100vh;
   background:
-    radial-gradient(circle at top left, rgba(18, 151, 147, 0.12), transparent 28%),
-    radial-gradient(circle at right center, rgba(23, 92, 230, 0.1), transparent 22%),
-    #f4f7fb;
+    radial-gradient(circle at top left, rgba(23, 107, 248, 0.09), transparent 26%),
+    radial-gradient(circle at right top, rgba(77, 192, 244, 0.12), transparent 20%),
+    linear-gradient(180deg, #f8faff 0%, #eef0fa 100%);
 }
 
 .app-sider {
   overflow: hidden;
-  background: linear-gradient(180deg, #071426 0%, #0c2239 58%, #102f4c 100%);
+  background: linear-gradient(180deg, #fdfefe 0%, #f6f8fe 100%);
+  border-right: 1px solid #dbe3ef;
+  box-shadow: 4px 0 20px rgba(19, 42, 73, 0.04);
 }
 
 .brand-panel {
@@ -160,6 +156,8 @@ const navigate = ({ key }: { key: string }) => {
   align-items: center;
   gap: 14px;
   padding: 22px 18px;
+  border-bottom: 1px solid rgba(219, 223, 241, 0.9);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(245, 248, 255, 0.96));
 }
 
 .brand-panel__badge {
@@ -167,22 +165,23 @@ const navigate = ({ key }: { key: string }) => {
   width: 46px;
   height: 46px;
   place-items: center;
-  border-radius: 16px;
-  background: linear-gradient(135deg, #20c997, #0ea5e9);
-  color: #052338;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #408cff, #176bf8 68%, #064bd1 100%);
+  color: #fff;
   font-size: 16px;
   font-weight: 800;
+  box-shadow: 0 10px 22px rgba(23, 107, 248, 0.22);
 }
 
 .brand-panel__content {
   display: flex;
   flex-direction: column;
-  color: #f8fbff;
+  color: #1a1a38;
 }
 
 .brand-panel__content span {
   margin-top: 4px;
-  color: rgba(248, 251, 255, 0.62);
+  color: #6a6a9f;
   font-size: 12px;
 }
 
@@ -192,9 +191,9 @@ const navigate = ({ key }: { key: string }) => {
   justify-content: space-between;
   height: 86px;
   padding: 0 28px;
-  background: rgba(255, 255, 255, 0.72);
-  backdrop-filter: blur(20px);
-  border-bottom: 1px solid rgba(209, 220, 232, 0.8);
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(18px);
+  border-bottom: 1px solid #dbe3ef;
 }
 
 .header-main,
@@ -213,7 +212,7 @@ const navigate = ({ key }: { key: string }) => {
 }
 
 .page-eyebrow {
-  color: #5f6b7c;
+  color: #6a6a9f;
   font-size: 12px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -221,7 +220,7 @@ const navigate = ({ key }: { key: string }) => {
 
 h1 {
   margin: 4px 0 0;
-  color: #14213d;
+  color: #1a1a38;
   font-size: 28px;
 }
 
@@ -231,11 +230,21 @@ h1 {
   height: 42px;
   place-items: center;
   border: 0;
-  border-radius: 14px;
-  background: rgba(221, 232, 245, 0.72);
-  color: #12314d;
+  border-radius: 12px;
+  background: #eef4ff;
+  color: #176bf8;
   font-size: 18px;
   cursor: pointer;
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease,
+    transform 0.2s ease;
+}
+
+.ghost-button:hover {
+  background: #dfeaff;
+  color: #064bd1;
+  transform: translateY(-1px);
 }
 
 .operator-panel {
@@ -265,6 +274,60 @@ h1 {
 
 .app-content {
   padding: 24px 28px 28px;
+}
+
+.app-sider :deep(.ant-layout-sider-children) {
+  display: flex;
+  flex-direction: column;
+}
+
+.app-sider :deep(.ant-menu) {
+  flex: 1;
+  padding: 14px 10px 18px;
+  background: transparent;
+  color: #6a6a9f;
+  border-inline-end: 0 !important;
+}
+
+.app-sider :deep(.ant-menu-item-group-title) {
+  padding: 8px 14px 10px !important;
+  color: #9797b5 !important;
+  font-size: 12px;
+}
+
+.app-sider :deep(.ant-menu-item) {
+  height: 44px;
+  margin: 4px 0 !important;
+  border-radius: 10px;
+  color: #6a6a9f !important;
+}
+
+.app-sider :deep(.ant-menu-item .ant-menu-title-content) {
+  font-weight: 500;
+}
+
+.app-sider :deep(.ant-menu-item .anticon) {
+  color: #8da2c0;
+}
+
+.app-sider :deep(.ant-menu-item:hover) {
+  background: #f1f5ff !important;
+  color: #176bf8 !important;
+}
+
+.app-sider :deep(.ant-menu-item:hover .anticon) {
+  color: #176bf8 !important;
+}
+
+.app-sider :deep(.ant-menu-item-selected) {
+  background: linear-gradient(90deg, rgba(23, 107, 248, 0.14), rgba(64, 140, 255, 0.06)) !important;
+  color: #176bf8 !important;
+  box-shadow: inset 3px 0 0 #176bf8;
+}
+
+.app-sider :deep(.ant-menu-item-selected .anticon),
+.app-sider :deep(.ant-menu-item-selected .ant-menu-title-content) {
+  color: #176bf8 !important;
 }
 
 @media (max-width: 960px) {

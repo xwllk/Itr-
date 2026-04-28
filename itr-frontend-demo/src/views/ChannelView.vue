@@ -110,6 +110,8 @@ const formState = reactive({
   remark: defaultRemarks.feishu
 });
 
+const activeMetric = ref<string>('all');
+
 const filteredChannels = computed(() => {
   const query = keyword.value.trim().toLowerCase();
 
@@ -122,8 +124,15 @@ const filteredChannels = computed(() => {
       item.endpoint.toLowerCase().includes(query);
     const matchType = typeFilter.value === 'all' || item.channelType === typeFilter.value;
     const matchStatus = statusFilter.value === 'all' || item.channelStatus === statusFilter.value;
+    const matchMetric = activeMetric.value === 'all' || activeMetric.value === 'enabled' ||
+      (activeMetric.value === 'risky' && (
+        item.channelStatus !== 1 ||
+        item.verifyResult.includes('待') ||
+        item.verifyResult.includes('过期') ||
+        item.verifyResult.includes('停用')
+      ));
 
-    return matchKeyword && matchType && matchStatus;
+    return matchKeyword && matchType && matchStatus && matchMetric;
   });
 });
 
@@ -178,12 +187,12 @@ const overviewMetrics = computed(() => {
   const referenced = channelRows.value.reduce((sum, item) => sum + item.referencedTaskCount, 0);
 
   return [
-    { label: '纳管渠道数', value: String(total), hint: '统一治理飞书、邮件、短信和门户配置' },
-    { label: '启用渠道数', value: String(enabled), hint: '可直接被推送任务引用的渠道数量' },
-    { label: '风险待处理', value: String(risky), hint: '草稿、停用或校验待处理的渠道数量' },
-    { label: '关联任务数', value: String(referenced), hint: '当前被编排任务引用的总次数' }
+    { type: 'all', label: '纳管渠道数', value: String(total), hint: '统一治理飞书、邮件、短信和门户配置' },
+    { type: 'enabled', label: '启用渠道数', value: String(enabled), hint: '可直接被推送任务引用的渠道数量' },
+    { type: 'risky', label: '风险待处理', value: String(risky), hint: '草稿、停用或校验待处理的渠道数量' },
   ];
 });
+
 
 const selectedSummary = computed(() => `当前筛选命中 ${filteredChannels.value.length} 个渠道`);
 const endpointFieldLabel = computed(() => endpointLabels[formState.channelType]);
@@ -465,7 +474,7 @@ function saveChannel() {
       secretMasked: formState.secretMasked.trim(),
       routingScope: formState.routingScope.trim(),
       timeoutSeconds: formState.timeoutSeconds,
-      retryPolicy: formState.retryPolicy.trim(),
+      retryPolicy: formState.retryPolicy,
       remark: formState.remark.trim(),
       lastVerifyTime: nowText,
       verifyResult: '配置已更新，建议立即执行即时校验'
@@ -490,7 +499,7 @@ function saveChannel() {
     lastVerifyTime: nowText,
     verifyResult: formState.channelStatus === 1 ? '渠道已创建并启用，建议执行一次联通校验' : '渠道已创建，待补充校验结果',
     routingScope: formState.routingScope.trim(),
-    retryPolicy: formState.retryPolicy.trim(),
+    retryPolicy: formState.retryPolicy,
     timeoutSeconds: formState.timeoutSeconds,
     successRate: formState.channelStatus === 1 ? '99.0%' : '0%',
     referencedTaskCount: 0,
@@ -505,10 +514,31 @@ function saveChannel() {
   message.success(`已新增渠道 ${nextChannel.channelName}`);
 }
 
+function handleMetricClick(metricType: string) {
+  activeMetric.value = metricType;
+
+  switch (metricType) {
+    case 'all':
+      statusFilter.value = 'all';
+      break;
+    case 'enabled':
+      statusFilter.value = 1;
+      break;
+    case 'risky':
+      statusFilter.value = 'all';
+      break;
+  }
+
+  keyword.value = '';
+  typeFilter.value = 'all';
+  pagination.value.current = 1;
+}
+
 function resetFilters() {
   keyword.value = '';
   typeFilter.value = 'all';
   statusFilter.value = 'all';
+  activeMetric.value = 'all';
 }
 </script>
 
@@ -520,33 +550,20 @@ function resetFilters() {
         <p>统一管理飞书、邮件、短信、门户渠道的配置、启停、联通校验和任务引用关系。</p>
       </div>
       <div class="toolbar-card__actions">
-        <a-input
-          v-model:value="keyword"
-          style="width: 220px"
-          allow-clear
-          placeholder="搜索渠道名称、编码、负责人"
-        />
-        <a-select
-          v-model:value="typeFilter"
-          style="width: 140px"
-          :options="[
-            { label: '全部类型', value: 'all' },
-            { label: '飞书', value: 'feishu' },
-            { label: '邮件', value: 'mail' },
-            { label: '短信', value: 'sms' },
-            { label: '门户', value: 'portal' }
-          ]"
-        />
-        <a-select
-          v-model:value="statusFilter"
-          style="width: 140px"
-          :options="[
-            { label: '全部状态', value: 'all' },
-            { label: '草稿', value: 0 },
-            { label: '启用', value: 1 },
-            { label: '停用', value: 2 }
-          ]"
-        />
+        <a-select v-model:value="typeFilter" style="width: 140px" :options="[
+          { label: '全部类型', value: 'all' },
+          { label: '飞书', value: 'feishu' },
+          { label: '邮件', value: 'mail' },
+          { label: '短信', value: 'sms' },
+          { label: '门户', value: 'portal' }
+        ]" />
+        <a-select v-model:value="statusFilter" style="width: 140px" :options="[
+          { label: '全部状态', value: 'all' },
+          { label: '草稿', value: 0 },
+          { label: '启用', value: 1 },
+          { label: '停用', value: 2 }
+        ]" />
+        <a-input v-model:value="keyword" style="width: 250px" allow-clear placeholder="搜索渠道名称、编码、负责人" />
       </div>
       <div class="toolbar-card__ops">
         <a-button @click="resetFilters">重置筛选</a-button>
@@ -556,7 +573,8 @@ function resetFilters() {
     </section>
 
     <section class="metric-grid">
-      <article v-for="item in overviewMetrics" :key="item.label" class="metric-card">
+      <article v-for="item in overviewMetrics" :key="item.label" class="metric-card"
+        :class="{ 'is-active': activeMetric === item.type }" @click="handleMetricClick(item.type)">
         <span>{{ item.label }}</span>
         <strong>{{ item.value }}</strong>
         <small>{{ item.hint }}</small>
@@ -569,21 +587,12 @@ function resetFilters() {
           <span class="panel-extra">{{ selectedSummary }}</span>
         </template>
 
-        <a-table
-          :data-source="pagedChannels"
-          :pagination="pagination"
-          row-key="id"
-          :scroll="{ x: 980 }"
-          @change="handleTableChange"
-        >
+        <a-table :data-source="pagedChannels" :pagination="pagination" row-key="id" :scroll="{ x: 980 }"
+          @change="handleTableChange">
           <a-table-column title="渠道名称" key="channelName" :width="230">
             <template #default="{ record }">
-              <button
-                class="channel-entry"
-                :class="{ 'is-active': record.id === activeId }"
-                type="button"
-                @click="setActive(record.id)"
-              >
+              <button class="channel-entry" :class="{ 'is-active': record.id === activeId }" type="button"
+                @click="setActive(record.id)">
                 <strong>{{ record.channelName }}</strong>
                 <span>{{ record.channelCode }} · {{ record.owner }}</span>
               </button>
@@ -608,12 +617,7 @@ function resetFilters() {
             <template #default="{ record }">
               <div class="table-actions">
                 <a-button size="small" type="link" @click="openEditDrawer(record)">编辑</a-button>
-                <a-button
-                  size="small"
-                  type="link"
-                  :loading="isVerifying(record.id)"
-                  @click="verifyChannel(record)"
-                >
+                <a-button size="small" type="link" :loading="isVerifying(record.id)" @click="verifyChannel(record)">
                   校验
                 </a-button>
                 <a-button size="small" type="link" @click="toggleChannelStatus(record)">
@@ -627,16 +631,6 @@ function resetFilters() {
 
       <div class="detail-stack">
         <a-card :bordered="false" class="glass-card">
-          <template #extra>
-            <div class="card-actions">
-              <a-button @click="openEditDrawer()">编辑</a-button>
-              <a-button :loading="isVerifying(activeChannel.id)" @click="verifyChannel(activeChannel)">即时校验</a-button>
-              <a-button type="primary" @click="toggleChannelStatus(activeChannel)">
-                {{ activeStatusActionLabel }}
-              </a-button>
-            </div>
-          </template>
-
           <div class="channel-hero">
             <div>
               <div class="channel-hero__eyebrow">当前选中渠道</div>
@@ -644,20 +638,19 @@ function resetFilters() {
                 <h4>{{ activeChannel.channelName }}</h4>
                 <StatusTag :value="activeChannel.channelStatus" type="channel" />
               </div>
-              <p>{{ activeChannel.channelCode }} · {{ getChannelTypeLabel(activeChannel.channelType) }} · 负责人 {{ activeChannel.owner }}</p>
+              <p>{{ activeChannel.channelCode }} · {{ getChannelTypeLabel(activeChannel.channelType) }} · 负责人 {{
+                activeChannel.owner }}</p>
             </div>
             <div class="hero-tags">
-              <a-tag :color="getChannelTypeColor(activeChannel.channelType)">{{ getChannelTypeLabel(activeChannel.channelType) }}</a-tag>
+              <a-tag :color="getChannelTypeColor(activeChannel.channelType)">{{
+                getChannelTypeLabel(activeChannel.channelType)
+              }}</a-tag>
               <a-tag>{{ activeChannel.routingScope }}</a-tag>
             </div>
           </div>
 
-          <a-alert
-            :type="activeChannel.channelStatus === 1 ? 'success' : 'warning'"
-            :message="activeChannel.verifyResult"
-            show-icon
-            class="mb-16"
-          />
+          <a-alert :type="activeChannel.channelStatus === 1 ? 'success' : 'warning'"
+            :message="activeChannel.verifyResult" show-icon class="mb-16" />
 
           <div class="detail-grid">
             <div class="detail-panel">
@@ -675,12 +668,8 @@ function resetFilters() {
             <div class="detail-panel detail-panel--progress">
               <span>近 7 日成功率</span>
               <strong>{{ activeChannel.successRate }}</strong>
-              <a-progress
-                :percent="activeSuccessPercent"
-                :status="activeSuccessStatus"
-                :show-info="false"
-                size="small"
-              />
+              <a-progress :percent="activeSuccessPercent" :status="activeSuccessStatus" :show-info="false"
+                size="small" />
             </div>
           </div>
         </a-card>
@@ -697,31 +686,10 @@ function resetFilters() {
             <p>{{ activeChannel.remark }}</p>
           </div>
         </a-card>
-
-        <a-card title="治理提醒" :bordered="false" class="glass-card">
-          <ul class="rule-list">
-            <li v-for="item in activeGovernanceRules" :key="item">{{ item }}</li>
-          </ul>
-
-          <div class="attention-list">
-            <a-alert
-              v-for="item in recentAttentionList"
-              :key="item.id"
-              :type="item.id === activeChannel.id ? 'warning' : 'info'"
-              :message="`${item.channelName}：${item.verifyResult}`"
-              show-icon
-            />
-          </div>
-        </a-card>
       </div>
     </section>
 
-    <a-drawer
-      v-model:open="drawerOpen"
-      :title="drawerMode === 'create' ? '新增渠道' : '编辑渠道'"
-      width="520"
-      destroy-on-close
-    >
+    <a-drawer v-model:open="drawerOpen" :title="drawerMode === 'create' ? '新增渠道' : '编辑渠道'" width="520" destroy-on-close>
       <a-form layout="vertical">
         <div class="drawer-grid">
           <a-form-item label="渠道名称" required>
@@ -734,26 +702,19 @@ function resetFilters() {
 
         <div class="drawer-grid">
           <a-form-item label="渠道类型" required>
-            <a-select
-              :value="formState.channelType"
-              :options="[
-                { label: '飞书', value: 'feishu' },
-                { label: '邮件', value: 'mail' },
-                { label: '短信', value: 'sms' },
-                { label: '门户', value: 'portal' }
-              ]"
-              @change="handleFormTypeChange"
-            />
+            <a-select :value="formState.channelType" :options="[
+              { label: '飞书', value: 'feishu' },
+              { label: '邮件', value: 'mail' },
+              { label: '短信', value: 'sms' },
+              { label: '门户', value: 'portal' }
+            ]" @change="handleFormTypeChange" />
           </a-form-item>
           <a-form-item label="状态" required>
-            <a-select
-              v-model:value="formState.channelStatus"
-              :options="[
-                { label: '草稿', value: 0 },
-                { label: '启用', value: 1 },
-                { label: '停用', value: 2 }
-              ]"
-            />
+            <a-select v-model:value="formState.channelStatus" :options="[
+              { label: '草稿', value: 0 },
+              { label: '启用', value: 1 },
+              { label: '停用', value: 2 }
+            ]" />
           </a-form-item>
         </div>
 
@@ -779,24 +740,20 @@ function resetFilters() {
         </a-form-item>
 
         <a-form-item label="重试策略" required>
-          <a-input v-model:value="formState.retryPolicy" placeholder="请输入失败后的重试策略" />
+          <a-select v-model:value="formState.retryPolicy" :options="[
+            { label: '不重试', value: '不重试' },
+            { label: '失败后 3 分钟重试 2 次', value: '失败后 3 分钟重试 2 次' },
+            { label: '失败后 5 分钟重试 3 次', value: '失败后 5 分钟重试 3 次' },
+            { label: '失败后 10 分钟重试 1 次', value: '失败后 10 分钟重试 1 次' },
+            { label: '失败后立即重试 1 次', value: '失败后立即重试 1 次' }
+          ]" placeholder="请选择重试策略" />
         </a-form-item>
 
         <a-form-item label="维护备注">
-          <a-textarea
-            v-model:value="formState.remark"
-            :rows="4"
-            placeholder="补充运维约束、发布注意事项或联调说明"
-          />
+          <a-textarea v-model:value="formState.remark" :rows="4" placeholder="补充运维约束、发布注意事项或联调说明" />
         </a-form-item>
 
-        <a-alert
-          v-if="isDuplicateCode"
-          type="error"
-          show-icon
-          message="渠道编码已存在，请调整为唯一值。"
-          class="mb-16"
-        />
+        <a-alert v-if="isDuplicateCode" type="error" show-icon message="渠道编码已存在，请调整为唯一值。" class="mb-16" />
       </a-form>
 
       <div class="drawer-actions">
@@ -853,7 +810,7 @@ function resetFilters() {
 
 .metric-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
 }
 
@@ -862,6 +819,23 @@ function resetFilters() {
   border-radius: 22px;
   background: linear-gradient(160deg, rgba(255, 255, 255, 0.96), rgba(240, 247, 255, 0.9));
   box-shadow: 0 14px 30px rgba(19, 42, 73, 0.08);
+  cursor: pointer;
+  transition: all 0.3s ease;
+}
+
+.metric-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 18px 36px rgba(19, 42, 73, 0.12);
+}
+
+.metric-card.is-active {
+  background: linear-gradient(160deg, rgba(29, 78, 216, 0.08), rgba(59, 130, 246, 0.06));
+  border: 2px solid rgba(29, 78, 216, 0.25);
+  box-shadow: 0 18px 36px rgba(29, 78, 216, 0.15);
+}
+
+.metric-card.is-active strong {
+  color: #1d4ed8;
 }
 
 .metric-card span,
@@ -997,7 +971,7 @@ function resetFilters() {
   color: #53657d;
 }
 
-.rule-list li + li {
+.rule-list li+li {
   margin-top: 8px;
 }
 
@@ -1017,6 +991,7 @@ function resetFilters() {
 }
 
 @media (max-width: 1280px) {
+
   .workspace-grid,
   .metric-grid {
     grid-template-columns: 1fr 1fr;
@@ -1024,6 +999,7 @@ function resetFilters() {
 }
 
 @media (max-width: 1080px) {
+
   .workspace-grid,
   .detail-grid,
   .config-grid,
@@ -1033,6 +1009,7 @@ function resetFilters() {
 }
 
 @media (max-width: 720px) {
+
   .toolbar-card,
   .metric-grid {
     grid-template-columns: 1fr;

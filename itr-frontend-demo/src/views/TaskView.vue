@@ -2,16 +2,18 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { message, Modal } from 'ant-design-vue';
 import type { TablePaginationConfig } from 'ant-design-vue';
+import { useRoute, useRouter } from 'vue-router';
 
 import StatusTag from '@/components/StatusTag.vue';
 import { channels, dataSourceFieldCatalog, datasets, tasks, templates } from '@/mock/data';
-import type { ChannelItem, SourceFieldOption, TaskEventRule, TaskItem, TaskTriggerType } from '@/types';
+import type { ChannelItem, SourceFieldOption, TaskEventRule, TaskItem, TaskTriggerType, TemplateItem } from '@/types';
 
 type TaskStatusFilter = 'all' | 'attention' | TaskItem['status'];
 type TaskTypeFilter = 'all' | TaskItem['taskType'];
 type TimeFilter = 'all' | 'today' | 'week';
 type TriggerType = TaskTriggerType;
 type DrawerMode = 'create' | 'edit' | 'copy';
+type TaskStepKey = 'base' | 'binding' | 'rule';
 
 interface TaskAuditLog {
   id: number;
@@ -29,7 +31,7 @@ interface TaskFormState {
   taskType: TaskItem['taskType'];
   creator: string;
   remark: string;
-  templateId: number;
+  templateIds: number[];
   effectiveTime: string;
   slaLevel: string;
   channelIds: number[];
@@ -46,6 +48,8 @@ interface TaskFormState {
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 const nowText = '2026-04-24 11:20';
+const route = useRoute();
+const router = useRouter();
 const taskRows = ref<TaskItem[]>(clone(tasks));
 const activeTaskId = ref<number | null>(null);
 const keyword = ref('');
@@ -53,8 +57,11 @@ const creatorFilter = ref('all');
 const statusFilter = ref<TaskStatusFilter>('all');
 const typeFilter = ref<TaskTypeFilter>('all');
 const timeFilter = ref<TimeFilter>('all');
+const templateFilterId = ref<number | null>(null);
+const templateFilterName = ref('');
 const drawerOpen = ref(false);
 const drawerMode = ref<DrawerMode>('create');
+const drawerActiveStep = ref<TaskStepKey>('base');
 const testingIds = ref<number[]>([]);
 const selectedTaskIds = ref<number[]>([]);
 const testModalOpen = ref(false);
@@ -104,7 +111,7 @@ const formState = reactive<TaskFormState>({
   taskType: 'single_push',
   creator: '',
   remark: '',
-  templateId: templates[0].id,
+  templateIds: [templates[0].id],
   effectiveTime: '2026-04-25 09:00',
   slaLevel: 'P3',
   channelIds: [channels[0].id],
@@ -118,6 +125,25 @@ const formState = reactive<TaskFormState>({
   receiverMode: 'manual',
   receiversText: '业务负责人,数据运营组'
 });
+
+const taskStepOrder: TaskStepKey[] = ['base', 'binding', 'rule'];
+const taskStepItems = [
+  {
+    key: 'base',
+    title: '基础信息',
+    description: '任务名称、类型、生效时间和备注'
+  },
+  {
+    key: 'binding',
+    title: '模板与对象',
+    description: '模板、渠道和接收对象配置'
+  },
+  {
+    key: 'rule',
+    title: '触发与调度',
+    description: '定时、事件、API 与重试策略'
+  }
+] as const;
 
 const taskTypeLabels: Record<TaskItem['taskType'], string> = {
   single_push: '单向推送',
@@ -150,6 +176,114 @@ const templateOptions = computed(() =>
   }))
 );
 
+const taskTemplateDragKey = 'itr-task-template-id';
+
+interface TemplateTreeNode {
+  key: string;
+  title: string;
+  children?: TemplateTreeNode[];
+  template?: TemplateItem;
+}
+
+function buildTemplateTreeNodes(): TemplateTreeNode[] {
+  interface LevelThreeBranch {
+    key: string;
+    title: string;
+    children: Map<string, TemplateTreeNode>;
+  }
+
+  interface LevelTwoBranch {
+    key: string;
+    title: string;
+    children: Map<string, LevelThreeBranch>;
+  }
+
+  interface LevelOneBranch {
+    key: string;
+    title: string;
+    children: Map<string, LevelTwoBranch>;
+  }
+
+  const levelOneMap = new Map<string, LevelOneBranch>();
+
+  templates.forEach((template) => {
+    const assetPath = template.assetCategory;
+    if (!assetPath) {
+      return;
+    }
+
+    const { c1, c2, c3 } = assetPath;
+    if (!levelOneMap.has(c1)) {
+      levelOneMap.set(c1, {
+        key: `asset:${c1}`,
+        title: c1,
+        children: new Map()
+      });
+    }
+
+    const levelOne = levelOneMap.get(c1)!;
+    if (!levelOne.children.has(c2)) {
+      levelOne.children.set(c2, {
+        key: `asset:${c1}/${c2}`,
+        title: c2,
+        children: new Map()
+      });
+    }
+
+    const levelTwo = levelOne.children.get(c2)!;
+    if (!levelTwo.children.has(c3)) {
+      levelTwo.children.set(c3, {
+        key: `asset:${c1}/${c2}/${c3}`,
+        title: c3,
+        children: new Map()
+      });
+    }
+
+    const levelThree = levelTwo.children.get(c3)!;
+    levelThree.children.set(`template:${template.id}`, {
+      key: `template:${template.id}`,
+      title: template.templateName,
+      template: template
+    });
+  });
+
+  const result: TemplateTreeNode[] = [];
+
+  levelOneMap.forEach((levelOne) => {
+    const levelOneNode: TemplateTreeNode = {
+      key: levelOne.key,
+      title: levelOne.title,
+      children: []
+    };
+
+    levelOne.children.forEach((levelTwo) => {
+      const levelTwoNode: TemplateTreeNode = {
+        key: levelTwo.key,
+        title: levelTwo.title,
+        children: []
+      };
+
+      levelTwo.children.forEach((levelThree) => {
+        const levelThreeNode: TemplateTreeNode = {
+          key: levelThree.key,
+          title: levelThree.title,
+          children: Array.from(levelThree.children.values())
+        };
+
+        levelTwoNode.children!.push(levelThreeNode);
+      });
+
+      levelOneNode.children!.push(levelTwoNode);
+    });
+
+    result.push(levelOneNode);
+  });
+
+  return result;
+}
+
+const templateTreeNodes = computed(() => buildTemplateTreeNodes());
+
 const channelOptions = computed(() =>
   channels.map((item) => ({
     label: `${item.channelName}${item.channelStatus === 1 ? '' : '（不可用）'}`,
@@ -170,12 +304,19 @@ const operatorLabels: Record<TaskEventRule['operator'], string> = {
 
 const operatorOptions = Object.entries(operatorLabels).map(([value, label]) => ({ label, value }));
 
-const formTemplate = computed(() => templates.find((item) => item.id === formState.templateId) ?? templates[0]);
+const formTemplates = computed(() =>
+  formState.templateIds
+    .map((templateId) => templates.find((item) => item.id === templateId))
+    .filter(Boolean) as TemplateItem[]
+);
+const primaryFormTemplate = computed(() => formTemplates.value[0] ?? templates[0]);
 
 const formTemplateDatasets = computed(() =>
-  formTemplate.value.datasetIds
-    .map((datasetId) => datasets.find((item) => item.id === datasetId))
-    .filter(Boolean)
+  formTemplates.value.flatMap((template) =>
+    template.datasetIds
+      .map((datasetId) => datasets.find((item) => item.id === datasetId))
+      .filter(Boolean)
+  )
 );
 
 const eventFieldOptions = computed(() => {
@@ -241,6 +382,7 @@ const filteredTasks = computed(() => {
       item.taskCode.toLowerCase().includes(query) ||
       item.templateName.toLowerCase().includes(query) ||
       item.creator.toLowerCase().includes(query);
+    const matchTemplate = templateFilterId.value === null || item.templateId === templateFilterId.value;
     const matchStatus =
       statusFilter.value === 'all' ||
       (statusFilter.value === 'attention' ? isAttentionTask(item) : item.status === statusFilter.value);
@@ -248,7 +390,7 @@ const filteredTasks = computed(() => {
     const matchCreator = creatorFilter.value === 'all' || item.creator === creatorFilter.value;
     const matchTime = matchCreateTime(item);
 
-    return matchKeyword && matchStatus && matchType && matchCreator && matchTime;
+    return matchKeyword && matchTemplate && matchStatus && matchType && matchCreator && matchTime;
   });
 });
 
@@ -301,6 +443,7 @@ const compactTotalPages = computed(() => {
   const pageSize = Number(pagination.value.pageSize ?? 5);
   return Math.max(1, Math.ceil(filteredTasks.value.length / pageSize));
 });
+const hasTemplateRouteFilter = computed(() => templateFilterId.value !== null);
 
 const overviewMetrics = computed(() => {
   const total = taskRows.value.length;
@@ -373,27 +516,128 @@ const activeDetailItems = computed(() => {
   ];
 });
 
-const isFormValid = computed(() => {
+const isDrawerCreateMode = computed(() => drawerMode.value === 'create');
+const isDrawerFreeStepMode = computed(() => drawerMode.value === 'edit' || drawerMode.value === 'copy');
+const drawerCurrentStepIndex = computed(() =>
+  Math.max(0, taskStepOrder.indexOf(drawerActiveStep.value))
+);
+const drawerCanGoPrevious = computed(() => drawerCurrentStepIndex.value > 0);
+const drawerCanGoNext = computed(() => drawerCurrentStepIndex.value < taskStepOrder.length - 1);
+const drawerStepTitle = computed(() =>
+  drawerMode.value === 'edit' ? '编辑任务步骤' : drawerMode.value === 'copy' ? '复制任务步骤' : '新增任务步骤'
+);
+const drawerStepHint = computed(() => {
+  if (isDrawerCreateMode.value) {
+    return '新增任务需按步骤完成配置，当前步骤补齐后才能进入下一步。';
+  }
+  return '编辑和复制支持自由切换步骤，修改后可直接保存。';
+});
+
+function validateTaskStep(step: TaskStepKey, showMessage: boolean) {
   const receivers = parseReceivers(formState.receiversText);
   const eventRuleValid =
     !hasEventTrigger.value ||
     formState.eventRules.every((item) => item.datasetId && item.fieldKey && item.operator && item.compareValue.trim());
   const cronValid = !hasScheduleTrigger.value || isCronExpressionValid(formState.cronExpression);
 
+  if (step === 'base') {
+    if (!formState.taskName.trim()) {
+      if (showMessage) {
+        message.warning('请先填写任务名称。');
+      }
+      return false;
+    }
+    if (!formState.effectiveTime.trim()) {
+      if (showMessage) {
+        message.warning('请先填写生效时间。');
+      }
+      return false;
+    }
+    if (formState.taskType === 'closed_loop' && !formState.slaLevel) {
+      if (showMessage) {
+        message.warning('闭环验证任务需要设置处置级别。');
+      }
+      return false;
+    }
+  }
+
+  if (step === 'binding') {
+    if (!formState.templateIds.length) {
+      if (showMessage) {
+        message.warning('请至少选择一个关联内容模板。');
+      }
+      return false;
+    }
+    if (!formState.channelIds.length) {
+      if (showMessage) {
+        message.warning('请至少选择一个推送渠道。');
+      }
+      return false;
+    }
+    if (!receivers.length) {
+      if (showMessage) {
+        message.warning('请先补充接收对象。');
+      }
+      return false;
+    }
+  }
+
+  if (step === 'rule') {
+    if (!formState.triggerTypes.length) {
+      if (showMessage) {
+        message.warning('请至少配置一种触发方式。');
+      }
+      return false;
+    }
+    if (!cronValid) {
+      if (showMessage) {
+        message.warning('请填写合法的 Cron 表达式。');
+      }
+      return false;
+    }
+    if (!eventRuleValid) {
+      if (showMessage) {
+        message.warning('请补齐事件触发规则的字段、运算符和比较值。');
+      }
+      return false;
+    }
+    if (!formState.retryPolicy) {
+      if (showMessage) {
+        message.warning('请先选择重试策略。');
+      }
+      return false;
+    }
+    if (!formState.triggerSummary.trim()) {
+      if (showMessage) {
+        message.warning('请先填写触发规则摘要。');
+      }
+      return false;
+    }
+  }
+
+  return true;
+}
+
+const isFormValid = computed(() => {
   return (
-    !!formState.taskName.trim() &&
-    !!formState.creator.trim() &&
-    !!formState.templateId &&
-    formState.channelIds.length > 0 &&
-    receivers.length > 0 &&
-    formState.triggerTypes.length > 0 &&
-    eventRuleValid &&
-    cronValid &&
-    !!formState.triggerSummary.trim() &&
-    !!formState.effectiveTime.trim() &&
-    (formState.taskType === 'single_push' || !!formState.slaLevel)
+    validateTaskStep('base', false) &&
+    validateTaskStep('binding', false) &&
+    validateTaskStep('rule', false)
   );
 });
+
+watch(
+  () => route.query,
+  (query) => {
+    const rawTemplateId = Array.isArray(query.templateId) ? query.templateId[0] : query.templateId;
+    const rawTemplateName = Array.isArray(query.templateName) ? query.templateName[0] : query.templateName;
+    const nextTemplateId = rawTemplateId ? Number(rawTemplateId) : Number.NaN;
+
+    templateFilterId.value = Number.isNaN(nextTemplateId) ? null : nextTemplateId;
+    templateFilterName.value = rawTemplateName ? String(rawTemplateName) : '';
+  },
+  { immediate: true }
+);
 
 watch(filteredTasks, (list) => {
   if (!list.length) {
@@ -416,7 +660,7 @@ watch(hasActiveTask, (value) => {
 });
 
 watch(
-  () => formState.templateId,
+  () => [...formState.templateIds],
   () => {
     const validValues = new Set(eventFieldOptions.value.map((item) => item.value));
     formState.eventRules = formState.eventRules.filter((item) => validValues.has(buildRuleValue(item) ?? ''));
@@ -557,6 +801,47 @@ function parseUploadReceivers() {
   message.success(`已解析 ${parsed.length} 个接收对象，可继续人工调整`);
 }
 
+function handleTemplateDragStart(event: DragEvent, templateId: number): void {
+  event.dataTransfer?.setData(taskTemplateDragKey, String(templateId));
+  event.dataTransfer?.setData('text/plain', String(templateId));
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'copy';
+  }
+}
+
+function addTemplateToSelection(templateId: number): void {
+  const template = templates.find((item) => item.id === templateId);
+  if (template) {
+    if (!formState.templateIds.includes(templateId)) {
+      formState.templateIds.push(templateId);
+      message.success(`已关联模板：${template.templateName}`);
+    } else {
+      message.info(`模板 ${template.templateName} 已存在`);
+    }
+  }
+}
+
+function removeTemplateFromSelection(templateId: number): void {
+  const template = templates.find((item) => item.id === templateId);
+  if (template) {
+    formState.templateIds = formState.templateIds.filter((id) => id !== templateId);
+    message.success(`已移除模板：${template.templateName}`);
+  }
+}
+
+function handleTemplateDrop(event: DragEvent): void {
+  event.preventDefault();
+  const rawTemplateId =
+    event.dataTransfer?.getData(taskTemplateDragKey) || event.dataTransfer?.getData('text/plain');
+  const templateId = Number(rawTemplateId);
+
+  if (Number.isNaN(templateId)) {
+    return;
+  }
+
+  addTemplateToSelection(templateId);
+}
+
 function ensureVisiblePage(taskId: number) {
   const pageSize = Number(pagination.value.pageSize ?? 5);
   const index = filteredTasks.value.findIndex((item) => item.id === taskId);
@@ -614,6 +899,18 @@ function resetFilters() {
   statusFilter.value = 'all';
   typeFilter.value = 'all';
   timeFilter.value = 'all';
+  clearTemplateRouteFilter();
+}
+
+function clearTemplateRouteFilter() {
+  if (templateFilterId.value === null && !templateFilterName.value) {
+    return;
+  }
+
+  const nextQuery = { ...route.query };
+  delete nextQuery.templateId;
+  delete nextQuery.templateName;
+  void router.replace({ query: nextQuery });
 }
 
 function handleTableChange(page: TablePaginationConfig) {
@@ -643,7 +940,7 @@ function resetForm() {
     taskType: 'single_push',
     creator: '',
     remark: '',
-    templateId: templates.find((item) => item.status === 1)?.id ?? templates[0].id,
+    templateIds: [templates.find((item) => item.status === 1)?.id ?? templates[0].id],
     effectiveTime: '2026-04-25 09:00',
     slaLevel: 'P3',
     channelIds: channels.filter((item) => item.channelStatus === 1).slice(0, 1).map((item) => item.id),
@@ -659,6 +956,55 @@ function resetForm() {
   });
 }
 
+function handleDrawerStepChange(nextKey: string) {
+  const nextStep = nextKey as TaskStepKey;
+
+  if (isDrawerFreeStepMode.value) {
+    drawerActiveStep.value = nextStep;
+    return;
+  }
+
+  const currentIndex = taskStepOrder.indexOf(drawerActiveStep.value);
+  const nextIndex = taskStepOrder.indexOf(nextStep);
+
+  if (nextIndex <= currentIndex) {
+    drawerActiveStep.value = nextStep;
+    return;
+  }
+
+  for (let index = currentIndex; index < nextIndex; index += 1) {
+    if (!validateTaskStep(taskStepOrder[index], true)) {
+      return;
+    }
+  }
+
+  drawerActiveStep.value = nextStep;
+}
+
+function goToPreviousDrawerStep() {
+  const currentIndex = taskStepOrder.indexOf(drawerActiveStep.value);
+
+  if (currentIndex <= 0) {
+    return;
+  }
+
+  drawerActiveStep.value = taskStepOrder[currentIndex - 1];
+}
+
+function goToNextDrawerStep() {
+  const currentIndex = taskStepOrder.indexOf(drawerActiveStep.value);
+
+  if (currentIndex < 0 || currentIndex >= taskStepOrder.length - 1) {
+    return;
+  }
+
+  if (isDrawerCreateMode.value && !validateTaskStep(taskStepOrder[currentIndex], true)) {
+    return;
+  }
+
+  drawerActiveStep.value = taskStepOrder[currentIndex + 1];
+}
+
 function fillForm(record: TaskItem, mode: DrawerMode) {
   Object.assign(formState, {
     id: mode === 'copy' ? 0 : record.id,
@@ -667,7 +1013,7 @@ function fillForm(record: TaskItem, mode: DrawerMode) {
     taskType: record.taskType,
     creator: record.creator,
     remark: record.remark,
-    templateId: record.templateId,
+    templateIds: [record.templateId],
     effectiveTime: record.effectiveTime,
     slaLevel: record.slaLevel,
     channelIds: [...record.channelIds],
@@ -685,6 +1031,7 @@ function fillForm(record: TaskItem, mode: DrawerMode) {
 
 function openCreateDrawer() {
   drawerMode.value = 'create';
+  drawerActiveStep.value = 'base';
   resetForm();
   drawerOpen.value = true;
 }
@@ -702,6 +1049,7 @@ function openEditDrawer(record?: TaskItem | null) {
   }
 
   drawerMode.value = 'edit';
+  drawerActiveStep.value = 'base';
   fillForm(target, 'edit');
   drawerOpen.value = true;
 }
@@ -714,16 +1062,19 @@ function openCopyDrawer(record?: TaskItem | null) {
   }
 
   drawerMode.value = 'copy';
+  drawerActiveStep.value = 'base';
   fillForm(target, 'copy');
   drawerOpen.value = true;
 }
 
 function closeDrawer() {
+  drawerActiveStep.value = 'base';
   drawerOpen.value = false;
 }
 
 function buildTaskFromForm(base?: TaskItem): TaskItem {
-  const template = templates.find((item) => item.id === formState.templateId) ?? templates[0];
+  const primaryTemplateId = formState.templateIds[0] ?? templates[0]?.id ?? 0;
+  const template = templates.find((item) => item.id === primaryTemplateId) ?? templates[0];
   const receivers = parseReceivers(formState.receiversText);
 
   return {
@@ -735,7 +1086,7 @@ function buildTaskFromForm(base?: TaskItem): TaskItem {
     createTime: base?.createTime ?? nowText,
     updateTime: nowText,
     remark: formState.remark.trim(),
-    templateId: formState.templateId,
+    templateId: primaryTemplateId,
     templateName: template.templateName,
     status: base?.status ?? 0,
     effectiveTime: formState.effectiveTime.trim(),
@@ -777,7 +1128,7 @@ function saveTask() {
     taskRows.value[targetIndex].status = oldTask.status === 3 ? 3 : 1;
     activeTaskId.value = oldTask.id;
     addAuditLog(oldTask.id, formState.creator, '更新任务', '核心配置已更新，最近测试结果已失效');
-    drawerOpen.value = false;
+    closeDrawer();
     message.success(`已更新任务 ${taskRows.value[targetIndex].taskName}`);
     return;
   }
@@ -788,7 +1139,7 @@ function saveTask() {
   activeTaskId.value = nextTask.id;
   pagination.value.current = 1;
   addAuditLog(nextTask.id, nextTask.creator, drawerMode.value === 'copy' ? '复制任务' : '新增任务', '任务已保存为草稿');
-  drawerOpen.value = false;
+  closeDrawer();
   message.success(drawerMode.value === 'copy' ? '任务副本已创建' : '任务草稿已创建');
 }
 
@@ -1052,69 +1403,37 @@ function deleteTask(record?: TaskItem | null) {
 
 <template>
   <div class="page-stack">
+
     <section class="toolbar-card">
-      <div class="toolbar-card__intro">
+      <div>
         <h3>推送任务管理台</h3>
-        <p>统一配置任务主体、内容模板、触发规则、推送对象、SLA、调度策略和发布前测试。</p>
-      </div>
-      <div class="toolbar-filter-panel">
-        <div class="toolbar-filter-panel__head">
-          <div>
-            <span class="toolbar-eyebrow">任务筛选</span>
-            <strong>按名称、负责人、状态和时间快速定位任务</strong>
-          </div>
-          <span class="toolbar-filter-panel__summary">{{ selectedSummary }}</span>
-        </div>
-        <div class="toolbar-filter-grid">
-          <div class="toolbar-filter-item toolbar-filter-item--search">
-            <label>搜索任务</label>
-            <a-input v-model:value="keyword" allow-clear placeholder="搜索任务名称、编码、模板" />
-          </div>
-          <div class="toolbar-filter-item">
-            <label>创建人</label>
-            <a-select v-model:value="creatorFilter" :options="creatorOptions" />
-          </div>
-          <div class="toolbar-filter-item">
-            <label>任务类型</label>
-            <a-select v-model:value="typeFilter" :options="[
-              { label: '全部类型', value: 'all' },
-              { label: '单向推送', value: 'single_push' },
-              { label: '闭环验证', value: 'closed_loop' }
-            ]" />
-          </div>
-          <div class="toolbar-filter-item">
-            <label>任务状态</label>
-            <a-select v-model:value="statusFilter" :options="[
-              { label: '全部状态', value: 'all' },
-              { label: '草稿', value: 0 },
-              { label: '待启用', value: 1 },
-              { label: '运行中', value: 2 },
-              { label: '已停用', value: 3 },
-              { label: '异常', value: 4 },
-              { label: '异常关注', value: 'attention' }
-            ]" />
-          </div>
-          <div class="toolbar-filter-item">
-            <label>创建时间</label>
-            <a-select v-model:value="timeFilter" :options="[
-              { label: '全部时间', value: 'all' },
-              { label: '今日创建', value: 'today' },
-              { label: '近7天创建', value: 'week' }
-            ]" />
-          </div>
+        <p>统一配置任务主体、触发规则、推送对象、SLA、调度策略。</p>
+        <div v-if="hasTemplateRouteFilter" class="toolbar-route-filter">
+          <a-tag color="blue">模板筛选</a-tag>
+          <span>{{ templateFilterName || `模板 ID ${templateFilterId}` }}</span>
+          <a-button type="link" size="small" @click="clearTemplateRouteFilter">清除</a-button>
         </div>
       </div>
-      <div class="toolbar-card__ops toolbar-card__ops--panel">
-        <span class="toolbar-eyebrow">快捷操作</span>
-        <div class="toolbar-card__ops-group">
-          <a-button @click="resetFilters">重置筛选</a-button>
-          <a-button :disabled="!selectedTaskIds.length" @click="batchTestSelected">批量测试</a-button>
-          <a-button :disabled="!selectedTaskIds.length" @click="batchStopSelected">批量停用</a-button>
-          <a-button type="primary" @click="openCreateDrawer">新增任务</a-button>
-        </div>
-        <div class="toolbar-card__ops-group">
-          <!-- <a-button :disabled="!hasActiveTask" @click="testTask()">任务测试</a-button> -->
-        </div>
+      <div class="toolbar-card__actions">
+        <a-input v-model:value="keyword" style="width: 220px" allow-clear placeholder="搜索任务名称、编码、模板" />
+        <a-select v-model:value="typeFilter" :options="[
+          { label: '全部类型', value: 'all' },
+          { label: '单向推送', value: 'single_push' },
+          { label: '闭环验证', value: 'closed_loop' }
+        ]" />
+        <a-select v-model:value="statusFilter" :options="[
+          { label: '全部状态', value: 'all' },
+          { label: '草稿', value: 0 },
+          { label: '待启用', value: 1 },
+          { label: '运行中', value: 2 },
+          { label: '已停用', value: 3 },
+          { label: '异常', value: 4 },
+          { label: '异常关注', value: 'attention' }
+        ]" />
+        <a-button @click="resetFilters">重置筛选</a-button>
+        <a-button :disabled="!selectedTaskIds.length" @click="batchTestSelected">批量测试</a-button>
+        <a-button :disabled="!selectedTaskIds.length" @click="batchStopSelected">批量停用</a-button>
+        <a-button type="primary" @click="openCreateDrawer">新增任务</a-button>
       </div>
     </section>
 
@@ -1168,12 +1487,12 @@ function deleteTask(record?: TaskItem | null) {
           <a-table-column title="操作" key="action" :width="300" fixed="right">
             <template #default="{ record }">
               <div class="table-actions">
-                <a-button size="small" type="link" @click="openEditDrawer(record)" v-if="record.status !== 2">编辑</a-button>
+                <a-button size="small" type="link" @click="openEditDrawer(record)"
+                  v-if="record.status !== 2">编辑</a-button>
                 <a-button size="small" type="link" @click="openCopyDrawer(record)">复制</a-button>
                 <a-button size="small" type="link" :loading="isTesting(record.id)"
                   @click="testTask(record)">测试</a-button>
-                <a-button size="small" type="link" v-if="record.status === 2"
-                  @click="runTaskOnce(record)">触发</a-button>
+                <a-button size="small" type="link" v-if="record.status === 2" @click="runTaskOnce(record)">触发</a-button>
                 <a-button size="small" type="link"
                   @click="record.status === 2 ? toggleTaskStatus(record) : publishTask(record)">
                   {{ record.status === 2 ? '停用' : '发布' }}
@@ -1206,7 +1525,7 @@ function deleteTask(record?: TaskItem | null) {
                 <strong>{{ record.nextRunTime }}</strong>
               </div>
             </button>
-            <a-empty v-if="!pagedTasks.length" :image="null" description="当前筛选条件下暂无任务" />
+            <a-empty v-if="!pagedTasks.length" description="当前筛选条件下暂无任务" />
           </div>
           <div class="compact-task-pagination">
             <span class="compact-task-pagination__total">共 {{ filteredTasks.length }} 条</span>
@@ -1305,7 +1624,7 @@ function deleteTask(record?: TaskItem | null) {
                   <strong>{{ item.action }}</strong>
                   <p>{{ item.result }}</p>
                 </article>
-                <a-empty v-if="!activeAuditLogs.length" :image="null" description="暂无操作记录" />
+                <a-empty v-if="!activeAuditLogs.length" description="暂无操作记录" />
               </div>
             </section>
           </div>
@@ -1316,155 +1635,237 @@ function deleteTask(record?: TaskItem | null) {
     <a-drawer v-model:open="drawerOpen"
       :title="drawerMode === 'edit' ? '编辑任务配置' : drawerMode === 'copy' ? '复制任务' : '新增任务'" width="720" destroy-on-close>
       <a-form layout="vertical">
-        <a-tabs>
-          <a-tab-pane key="base" tab="基础信息">
-            <div class="drawer-grid">
-              <a-form-item label="任务名称" required>
-                <a-input v-model:value="formState.taskName" placeholder="请输入任务名称" />
-              </a-form-item>
-              <a-form-item label="任务编码" required>
-                <a-input v-model:value="formState.taskCode" disabled />
-              </a-form-item>
+        <section class="drawer-progress-card">
+          <div class="drawer-progress-card__head">
+            <div>
+              <strong>{{ drawerStepTitle }}</strong>
+              <span>{{ drawerStepHint }}</span>
             </div>
-            <div class="drawer-grid">
-              <a-form-item label="任务类型" required>
-                <a-select v-model:value="formState.taskType" :options="[
-                  { label: '单向推送', value: 'single_push' },
-                  { label: '闭环验证', value: 'closed_loop' }
-                ]" />
-              </a-form-item>
-              <a-form-item label="创建人" required>
-                <a-input v-model:value="formState.creator" placeholder="请输入创建人" />
-              </a-form-item>
-            </div>
-            <div class="drawer-grid">
-              <a-form-item label="生效时间" required>
-                <a-input v-model:value="formState.effectiveTime" placeholder="YYYY-MM-DD HH:mm" />
-              </a-form-item>
-              <a-form-item label="处置级别" :required="formState.taskType === 'closed_loop'">
-                <a-select v-model:value="formState.slaLevel" :options="slaOptions" />
-              </a-form-item>
-            </div>
-            <a-form-item label="备注">
-              <a-textarea v-model:value="formState.remark" :rows="3" placeholder="请输入任务说明或维护备注" />
-            </a-form-item>
-          </a-tab-pane>
+          </div>
+          <div class="drawer-step-shortcuts">
+            <button v-for="(item, index) in taskStepItems" :key="`${item.key}-shortcut`" type="button"
+              class="drawer-step-shortcuts__item" :class="{ 'is-active': drawerActiveStep === item.key }"
+              @click="handleDrawerStepChange(item.key)">
+              <span>{{ `0${index + 1}` }}</span>
+              <strong>{{ item.title }}</strong>
+            </button>
+          </div>
+        </section>
 
-          <a-tab-pane key="binding" tab="模板与对象">
-            <a-form-item label="关联内容模板" required>
-              <a-select v-model:value="formState.templateId" :options="templateOptions" />
+        <section v-show="drawerActiveStep === 'base'" class="drawer-step-panel">
+          <div class="drawer-grid">
+            <a-form-item label="任务名称" required>
+              <a-input v-model:value="formState.taskName" placeholder="请输入任务名称" />
             </a-form-item>
-            <a-form-item label="推送渠道" required>
-              <a-select v-model:value="formState.channelIds" mode="multiple" :options="channelOptions" />
+            <a-form-item label="任务类型" required>
+              <a-select v-model:value="formState.taskType" :options="[
+                { label: '单向推送', value: 'single_push' },
+                { label: '闭环验证', value: 'closed_loop' }
+              ]" />
             </a-form-item>
-            <div class="drawer-grid">
-              <a-form-item label="接收对象配置方式" required>
-                <a-segmented v-model:value="formState.receiverMode" :options="[
-                  { label: '人工维护', value: 'manual' },
-                  { label: '上传解析', value: 'upload' }
-                ]" />
-              </a-form-item>
-              <a-form-item label="节假日剔除">
-                <a-checkbox v-model:checked="formState.excludeHoliday">剔除节假日</a-checkbox>
-              </a-form-item>
+          </div>
+          <div class="drawer-grid">
+          </div>
+          <div class="drawer-grid">
+            <a-form-item label="生效时间" required>
+              <a-input v-model:value="formState.effectiveTime" placeholder="YYYY-MM-DD HH:mm" />
+            </a-form-item>
+            <a-form-item label="处置级别" :required="formState.taskType === 'closed_loop'">
+              <a-select v-model:value="formState.slaLevel" :options="slaOptions" />
+            </a-form-item>
+          </div>
+          <a-form-item label="备注">
+            <a-textarea v-model:value="formState.remark" :rows="3" placeholder="请输入任务说明或维护备注" />
+          </a-form-item>
+        </section>
+
+        <section v-show="drawerActiveStep === 'binding'" class="drawer-step-panel">
+          <div class="task-template-binding">
+            <div class="task-template-tree-panel">
+              <div class="task-template-tree-panel__head">
+                <strong>内容模板库</strong>
+                <span>按资产分类组织，双击或拖拽模板到右侧区域</span>
+              </div>
+              <div class="task-template-tree">
+                <details v-for="levelOne in templateTreeNodes" :key="levelOne.key" open
+                  class="task-template-tree__node task-template-tree__node--level1">
+                  <summary class="task-template-tree__summary task-template-tree__summary--level1">
+                    <span class="task-template-tree__title">{{ levelOne.title }}</span>
+                  </summary>
+                  <div v-for="levelTwo in levelOne.children ?? []" :key="levelTwo.key">
+                    <details class="task-template-tree__node task-template-tree__node--level2">
+                      <summary class="task-template-tree__summary task-template-tree__summary--level2">
+                        <span class="task-template-tree__title">{{ levelTwo.title }}</span>
+                      </summary>
+                      <div v-for="levelThree in levelTwo.children ?? []" :key="levelThree.key">
+                        <details class="task-template-tree__node task-template-tree__node--level3">
+                          <summary class="task-template-tree__summary task-template-tree__summary--level3">
+                            <span class="task-template-tree__title">{{ levelThree.title }}</span>
+                          </summary>
+                          <div class="task-template-tree__leaf-group">
+                            <button v-for="leaf in levelThree.children ?? []" :key="leaf.key" type="button"
+                              class="task-template-tree__template" draggable="true"
+                              @dragstart="($event) => handleTemplateDragStart($event, leaf.template!.id)"
+                              @dblclick="addTemplateToSelection(leaf.template!.id)">
+                              <strong>{{ leaf.template?.templateName }}</strong>
+                              <span>{{ leaf.template?.templateType === 'rich_text' ? '文本消息模板' : '图表卡片模板' }} ·
+                                双击或拖入右侧</span>
+                            </button>
+                          </div>
+                        </details>
+                      </div>
+                    </details>
+                  </div>
+                </details>
+              </div>
             </div>
-            <div v-if="formState.receiverMode === 'upload'" class="upload-parser">
+
+            <section class="task-template-dropzone" @dragover.prevent @drop="handleTemplateDrop">
+              <div class="task-template-dropzone__head">
+                <strong>已关联模板</strong>
+                <span>{{ formTemplates.length }} 个已选模板</span>
+              </div>
+              <div class="task-template-dropzone__content">
+                <a-empty v-if="!formTemplates.length" description="从左侧拖拽模板到这里" />
+                <div v-else class="task-template-cards">
+                  <div v-for="template in formTemplates" :key="template.id" class="task-template-card">
+                    <div>
+                      <strong>{{ template.templateName }}</strong>
+                      <small>{{ template.templateType === 'rich_text' ? '文本消息模板' : '图表卡片模板' }} · {{ template.assetCategory
+                        ?
+                        `${template.assetCategory.c1}/${template.assetCategory.c2}/${template.assetCategory.c3}` : '未分类'
+                        }}</small>
+                    </div>
+                    <div class="task-template-card__actions">
+                      <StatusTag :value="template.status" type="template" />
+                      <a-button size="small" type="text" danger @click="removeTemplateFromSelection(template.id)">
+                        移除
+                      </a-button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+          <a-form-item label="推送渠道" required>
+            <a-select v-model:value="formState.channelIds" mode="multiple" :options="channelOptions" />
+          </a-form-item>
+          <div class="drawer-grid">
+            <a-form-item label="接收对象配置方式" required>
+              <a-segmented v-model:value="formState.receiverMode" :options="[
+                { label: '人工维护', value: 'manual' },
+                { label: '上传解析', value: 'upload' }
+              ]" />
+            </a-form-item>
+            <a-form-item label="节假日剔除">
+              <a-checkbox v-model:checked="formState.excludeHoliday">剔除节假日</a-checkbox>
+            </a-form-item>
+          </div>
+          <div v-if="formState.receiverMode === 'upload'" class="upload-parser">
+            <div>
+              <strong>接收对象上传解析</strong>
+              <p>模拟上传人员/群组清单后自动解析绑定，解析后仍可在下方人工调整。</p>
+            </div>
+            <a-button @click="parseUploadReceivers">解析示例清单</a-button>
+          </div>
+          <a-form-item label="接收对象" required>
+            <a-textarea v-model:value="formState.receiversText" :rows="4" placeholder="请输入人员、群组或组织，多个对象用逗号或换行分隔" />
+          </a-form-item>
+        </section>
+
+        <section v-show="drawerActiveStep === 'rule'" class="drawer-step-panel">
+          <div class="drawer-grid">
+            <a-form-item label="触发方式" required>
+              <a-select v-model:value="formState.triggerTypes" mode="multiple" :options="[
+                { label: '定时触发', value: 'schedule' },
+                { label: '事件驱动', value: 'event' },
+                { label: 'API 触发', value: 'api' }
+              ]" />
+            </a-form-item>
+            <a-form-item v-if="hasEventTrigger" label="条件组合" required>
+              <a-segmented v-model:value="formState.triggerLogic" :options="[
+                { label: 'AND', value: 'AND' },
+                { label: 'OR', value: 'OR' }
+              ]" />
+            </a-form-item>
+          </div>
+
+          <section v-if="hasEventTrigger" class="event-rule-panel">
+            <div class="event-rule-panel__head">
               <div>
-                <strong>接收对象上传解析</strong>
-                <p>模拟上传人员/群组清单后自动解析绑定，解析后仍可在下方人工调整。</p>
+                <strong>事件触发规则</strong>
+                <p>
+                  字段来源于当前内容模板绑定的数据集：{{ primaryFormTemplate.templateName }}，共
+                  {{ eventFieldOptions.length }} 个可选字段。
+                </p>
               </div>
-              <a-button @click="parseUploadReceivers">解析示例清单</a-button>
+              <a-button @click="addEventRule">新增规则</a-button>
             </div>
-            <a-form-item label="接收对象" required>
-              <a-textarea v-model:value="formState.receiversText" :rows="4" placeholder="请输入人员、群组或组织，多个对象用逗号或换行分隔" />
+
+            <a-alert v-if="!eventFieldOptions.length" type="warning" show-icon
+              message="当前内容模板未绑定可配置字段的数据集，请先切换模板或维护模板数据集。" class="mb-16" />
+
+            <div class="dataset-field-source">
+              <a-tag v-for="dataset in formTemplateDatasets" :key="dataset?.id">
+                {{ dataset?.datasetName }}
+              </a-tag>
+            </div>
+
+            <div class="event-rule-list">
+              <article v-for="rule in formState.eventRules" :key="rule.id" class="event-rule-item">
+                <a-select :value="buildRuleValue(rule)" show-search style="min-width: 260px"
+                  :options="eventFieldOptions" option-filter-prop="label" placeholder="选择数据集字段"
+                  @change="handleEventRuleFieldChange(rule, $event)" />
+                <a-select v-model:value="rule.operator" style="width: 130px" :options="operatorOptions" />
+                <a-input v-model:value="rule.compareValue" style="width: 180px" placeholder="阈值/文本/区间" />
+                <a-button danger @click="removeEventRule(rule.id)">删除</a-button>
+              </article>
+            </div>
+          </section>
+
+          <section v-if="hasScheduleTrigger" class="cron-panel">
+            <a-form-item label="Cron 表达式" required>
+              <a-input v-model:value="formState.cronExpression" placeholder="如：0 0 9 * * ?" />
             </a-form-item>
-          </a-tab-pane>
-
-          <a-tab-pane key="rule" tab="触发与调度">
-            <div class="drawer-grid">
-              <a-form-item label="触发方式" required>
-                <a-select v-model:value="formState.triggerTypes" mode="multiple" :options="[
-                  { label: '定时触发', value: 'schedule' },
-                  { label: '事件驱动', value: 'event' },
-                  { label: 'API 触发', value: 'api' }
-                ]" />
-              </a-form-item>
-              <a-form-item v-if="hasEventTrigger" label="条件组合" required>
-                <a-segmented v-model:value="formState.triggerLogic" :options="[
-                  { label: 'AND', value: 'AND' },
-                  { label: 'OR', value: 'OR' }
-                ]" />
-              </a-form-item>
+            <div class="cron-panel__helper">
+              <span>Cron 快捷示例</span>
+              <div class="cron-panel__chips">
+                <button v-for="preset in cronPresetOptions" :key="preset.value" class="cron-chip" type="button"
+                  @click="applyCronPreset(preset.value, preset.summary)">
+                  {{ preset.label }}
+                </button>
+              </div>
+              <small>前端按 6 到 7 段表达式做基础校验，正式入库仍以后端 cron 校验为准。</small>
             </div>
+          </section>
 
-            <section v-if="hasEventTrigger" class="event-rule-panel">
-              <div class="event-rule-panel__head">
-                <div>
-                  <strong>事件触发规则</strong>
-                  <p>
-                    字段来源于当前内容模板绑定的数据集：{{ formTemplate.templateName }}，共
-                    {{ eventFieldOptions.length }} 个可选字段。
-                  </p>
-                </div>
-                <a-button @click="addEventRule">新增规则</a-button>
-              </div>
-
-              <a-alert v-if="!eventFieldOptions.length" type="warning" show-icon
-                message="当前内容模板未绑定可配置字段的数据集，请先切换模板或维护模板数据集。" class="mb-16" />
-
-              <div class="dataset-field-source">
-                <a-tag v-for="dataset in formTemplateDatasets" :key="dataset?.id">
-                  {{ dataset?.datasetName }}
-                </a-tag>
-              </div>
-
-              <div class="event-rule-list">
-                <article v-for="rule in formState.eventRules" :key="rule.id" class="event-rule-item">
-                  <a-select :value="buildRuleValue(rule)" show-search style="min-width: 260px"
-                    :options="eventFieldOptions" option-filter-prop="label" placeholder="选择数据集字段"
-                    @change="handleEventRuleFieldChange(rule, $event)" />
-                  <a-select v-model:value="rule.operator" style="width: 130px" :options="operatorOptions" />
-                  <a-input v-model:value="rule.compareValue" style="width: 180px" placeholder="阈值/文本/区间" />
-                  <a-button danger @click="removeEventRule(rule.id)">删除</a-button>
-                </article>
-              </div>
-            </section>
-
-            <section v-if="hasScheduleTrigger" class="cron-panel">
-              <a-form-item label="Cron 表达式" required>
-                <a-input v-model:value="formState.cronExpression" placeholder="如：0 0 9 * * ?" />
-              </a-form-item>
-              <div class="cron-panel__helper">
-                <span>Cron 快捷示例</span>
-                <div class="cron-panel__chips">
-                  <button v-for="preset in cronPresetOptions" :key="preset.value" class="cron-chip" type="button"
-                    @click="applyCronPreset(preset.value, preset.summary)">
-                    {{ preset.label }}
-                  </button>
-                </div>
-                <small>前端按 6 到 7 段表达式做基础校验，正式入库仍以后端 cron 校验为准。</small>
-              </div>
-            </section>
-
-            <div class="drawer-grid">
-              <a-form-item label="重试策略" required>
-                <a-input v-model:value="formState.retryPolicy" />
-              </a-form-item>
-            </div>
-            <a-form-item label="触发规则摘要" required>
-              <a-textarea v-model:value="formState.triggerSummary" :rows="4" placeholder="描述 cron 定时规则、事件条件、API 状态值或组合触发语义" />
+          <div class="drawer-grid">
+            <a-form-item label="重试策略" required>
+              <a-select v-model:value="formState.retryPolicy" :options="[
+                { label: '不重试', value: '不重试' },
+                { label: '失败后 3 分钟重试 2 次', value: '失败后 3 分钟重试 2 次' },
+                { label: '失败后 5 分钟重试 3 次', value: '失败后 5 分钟重试 3 次' },
+                { label: '失败后 10 分钟重试 1 次', value: '失败后 10 分钟重试 1 次' },
+                { label: '失败后立即重试 1 次', value: '失败后立即重试 1 次' }
+              ]" placeholder="请选择重试策略" />
             </a-form-item>
-          </a-tab-pane>
-        </a-tabs>
+          </div>
+          <a-form-item label="触发规则摘要" required>
+            <a-textarea v-model:value="formState.triggerSummary" :rows="4"
+              placeholder="描述 cron 定时规则、事件条件、API 状态值或组合触发语义" />
+          </a-form-item>
+        </section>
       </a-form>
 
       <a-alert v-if="!isFormValid" type="warning" show-icon
-        message="保存前需补齐任务名称、模板、渠道、接收对象和触发规则；定时触发需填写合法 cron 表达式，闭环任务必须设置 SLA。"
-        class="mb-16" />
+        message="保存前需补齐任务名称、模板、渠道、接收对象和触发规则；定时触发需填写合法 cron 表达式，闭环任务必须设置 SLA。" class="mb-16" />
 
       <div class="drawer-actions">
         <a-button @click="closeDrawer">取消</a-button>
-        <a-button type="primary" :disabled="!isFormValid" @click="saveTask">
+        <a-button v-if="drawerCanGoPrevious" @click="goToPreviousDrawerStep">上一步</a-button>
+        <a-button v-if="drawerCanGoNext" @click="goToNextDrawerStep">下一步</a-button>
+        <a-button v-if="!isDrawerCreateMode || !drawerCanGoNext" type="primary" :disabled="!isFormValid"
+          @click="saveTask">
           {{ drawerMode === 'edit' ? '保存修改' : drawerMode === 'copy' ? '创建副本' : '保存草稿' }}
         </a-button>
       </div>
@@ -1495,8 +1896,9 @@ function deleteTask(record?: TaskItem | null) {
 
 .toolbar-card {
   display: grid;
-  grid-template-columns: minmax(220px, 0.9fr) minmax(0, 1.7fr) minmax(210px, 0.7fr);
-  align-items: stretch;
+  align-items: center;
+  justify-content: space-between;
+  grid-template-columns: minmax(220px, 0.9fr) minmax(0, 1.7fr);
   gap: 16px;
   padding: 24px;
   border-radius: 24px;
@@ -1517,6 +1919,16 @@ function deleteTask(record?: TaskItem | null) {
 .toolbar-card p {
   margin: 0;
   color: #5b6b7d;
+}
+
+.toolbar-route-filter {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+  color: #5b6b7d;
+  font-size: 12px;
 }
 
 .toolbar-filter-panel {
@@ -1847,6 +2259,95 @@ function deleteTask(record?: TaskItem | null) {
   gap: 12px;
 }
 
+.drawer-progress-card {
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  border: 1px solid rgba(29, 78, 216, 0.14);
+  border-radius: 18px;
+  background: linear-gradient(135deg, #f8fbff, #fff8ee);
+}
+
+.drawer-progress-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.drawer-progress-card__head strong,
+.drawer-step-panel__head strong {
+  color: #14213d;
+}
+
+.drawer-progress-card__head span,
+.drawer-step-panel__head span {
+  display: block;
+  margin-top: 4px;
+  color: #607086;
+  font-size: 12px;
+}
+
+.drawer-step-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.drawer-step-shortcuts__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid rgba(29, 78, 216, 0.12);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #14213d;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.drawer-step-shortcuts__item span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: rgba(29, 78, 216, 0.08);
+  color: #1d4ed8;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.drawer-step-shortcuts__item strong {
+  color: inherit;
+  font-size: 13px;
+}
+
+.drawer-step-shortcuts__item:hover {
+  border-color: rgba(29, 78, 216, 0.28);
+  transform: translateY(-1px);
+}
+
+.drawer-step-shortcuts__item.is-active {
+  border-color: rgba(191, 91, 42, 0.24);
+  background: linear-gradient(135deg, rgba(191, 91, 42, 0.08), rgba(255, 255, 255, 0.96));
+  box-shadow: 0 10px 22px rgba(19, 42, 73, 0.06);
+}
+
+.drawer-step-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.drawer-step-panel__head {
+  margin-bottom: 4px;
+}
+
 .detail-section-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.05fr) minmax(0, 1.15fr);
@@ -2029,7 +2530,211 @@ function deleteTask(record?: TaskItem | null) {
   margin-bottom: 16px;
 }
 
+.task-template-binding {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
+  gap: 20px;
+  margin-bottom: 24px;
+}
+
+.task-template-tree-panel,
+.task-template-dropzone {
+  padding: 16px;
+  border: 1px solid #e1e8f2;
+  border-radius: 8px;
+  background: #fbfdff;
+}
+
+.task-template-tree-panel__head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 16px;
+}
+
+.task-template-tree-panel__head strong {
+  color: #14213d;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.task-template-tree-panel__head span {
+  color: #72839a;
+  font-size: 12px;
+}
+
+.task-template-tree {
+  max-height: 400px;
+  overflow-y: auto;
+}
+
+.task-template-tree details {
+  margin-bottom: 8px;
+}
+
+.task-template-tree__node--level2,
+.task-template-tree__node--level3 {
+  margin-left: 12px;
+  padding-left: 12px;
+  border-left: 1px dashed rgba(23, 100, 255, 0.18);
+}
+
+.task-template-tree__summary {
+  display: flex;
+  align-items: center;
+  padding: 8px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+  list-style: none;
+}
+
+.task-template-tree__summary::-webkit-details-marker {
+  display: none;
+}
+
+.task-template-tree__summary::before {
+  content: '';
+  width: 16px;
+  height: 16px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%2372839a' d='M6 4l4 4-4 4z'/%3E%3C/svg%3E") no-repeat center;
+  transition: transform 0.2s ease;
+}
+
+details[open]>.task-template-tree__summary::before {
+  transform: rotate(90deg);
+}
+
+.task-template-tree__summary:hover {
+  background: #f0f5ff;
+}
+
+.task-template-tree__summary--level1 {
+  background: #f8fafc;
+  font-weight: 600;
+}
+
+.task-template-tree__summary--level2 {
+  background: #fbfdff;
+  font-weight: 500;
+}
+
+.task-template-tree__summary--level3 {
+  background: #ffffff;
+}
+
+.task-template-tree__title {
+  color: #14213d;
+  font-size: 13px;
+}
+
+.task-template-tree__leaf-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 0 8px 20px;
+}
+
+.task-template-tree__template {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid #e1e8f2;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #14213d;
+  text-align: left;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.task-template-tree__template:hover {
+  border-color: #3b82f6;
+  background: #f0f5ff;
+  transform: translateY(-1px);
+}
+
+.task-template-tree__template strong {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.task-template-tree__template span {
+  color: #72839a;
+  font-size: 11px;
+}
+
+.task-template-dropzone {
+  min-height: 200px;
+  display: flex;
+  flex-direction: column;
+}
+
+.task-template-dropzone__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16px;
+}
+
+.task-template-dropzone__head strong {
+  color: #14213d;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.task-template-dropzone__head span {
+  color: #72839a;
+  font-size: 12px;
+}
+
+.task-template-dropzone__content {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.task-template-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  padding: 16px;
+  border: 1px solid #e1e8f2;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.task-template-card div:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.task-template-card strong {
+  color: #14213d;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.task-template-card small {
+  color: #72839a;
+  font-size: 12px;
+}
+
+.task-template-card__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 @media (max-width: 1280px) {
+  .task-template-binding {
+    grid-template-columns: 1fr;
+  }
+
   .toolbar-card {
     grid-template-columns: 1fr;
   }
@@ -2065,6 +2770,7 @@ function deleteTask(record?: TaskItem | null) {
   .toolbar-card,
   .detail-grid,
   .detail-section-grid,
+  .drawer-step-shortcuts,
   .drawer-grid {
     grid-template-columns: 1fr;
   }

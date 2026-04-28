@@ -12,6 +12,7 @@ import DataMonitorView from '@/views/DataMonitorView.vue';
 import AnomalyView from '@/views/AnomalyView.vue';
 import MessageTouchView from '@/views/MessageTouchView.vue';
 import InboxView from '@/views/InboxView.vue';
+import ItrTaskMonitorView from '@/views/ItrTaskMonitorView.vue';
 import MonitorAnalyticsView from '@/views/MonitorAnalyticsView.vue';
 import ChatView from '@/views/ChatView.vue';
 
@@ -21,7 +22,7 @@ const router = createRouter({
     {
       path: '/',
       component: AppLayout,
-      redirect: '/dashboard',
+      redirect: '/itr-task-monitor',
       children: [
         {
           path: 'dashboard',
@@ -109,6 +110,14 @@ const router = createRouter({
           component: InboxView,
           meta: {
             title: 'ITR消息中心'
+          }
+        },
+        {
+          path: 'itr-task-monitor',
+          name: 'itr-task-monitor',
+          component: ItrTaskMonitorView,
+          meta: {
+            title: 'ITR任务监控'
           }
         },
         {

@@ -1,5 +1,6 @@
 import type {
   AnomalyItem,
+  AssetTreeNode,
   ChannelItem,
   ChatSessionItem,
   DataSourceItem,
@@ -33,66 +34,222 @@ export const trendSeries: Array<[string, number, number, number]> = [
   ['04-23', 98, 6, 12]
 ];
 
+export const assetTreeNodes: AssetTreeNode[] = [
+  {
+    key: 'c1:制造运营',
+    title: '制造运营',
+    level: 'c1',
+    children: [
+      {
+        key: 'c2:制造运营/生产执行',
+        title: '生产执行',
+        level: 'c2',
+        children: [
+          {
+            key: 'c3:制造运营/生产执行/产线异常',
+            title: '产线异常',
+            level: 'c3'
+          }
+        ]
+      },
+      {
+        key: 'c2:制造运营/质量管控',
+        title: '质量管控',
+        level: 'c2',
+        children: [
+          {
+            key: 'c3:制造运营/质量管控/质量缺陷',
+            title: '质量缺陷',
+            level: 'c3'
+          }
+        ]
+      }
+    ]
+  },
+  {
+    key: 'c1:经营服务',
+    title: '经营服务',
+    level: 'c1',
+    children: [
+      {
+        key: 'c2:经营服务/经营分析',
+        title: '经营分析',
+        level: 'c2',
+        children: [
+          {
+            key: 'c3:经营服务/经营分析/满意度洞察',
+            title: '满意度洞察',
+            level: 'c3'
+          }
+        ]
+      },
+      {
+        key: 'c2:经营服务/售后服务',
+        title: '售后服务',
+        level: 'c2',
+        children: [
+          {
+            key: 'c3:经营服务/售后服务/服务工单',
+            title: '服务工单',
+            level: 'c3'
+          }
+        ]
+      }
+    ]
+  },
+  {
+    key: 'c1:组织经营',
+    title: '组织经营',
+    level: 'c1',
+    children: [
+      {
+        key: 'c2:组织经营/人效运营',
+        title: '人效运营',
+        level: 'c2',
+        children: [
+          {
+            key: 'c3:组织经营/人效运营/出勤效能',
+            title: '出勤效能',
+            level: 'c3'
+          }
+        ]
+      }
+    ]
+  }
+];
+
 export const dataSources: DataSourceItem[] = [
   {
     id: 10001,
     sourceCode: 'MES-DB-001',
     sourceName: '制造执行系统',
+    assetPath: {
+      c1: '制造运营',
+      c2: '生产执行',
+      c3: '产线异常'
+    },
     sourceType: 'db',
     connectivityStatus: 1,
     lastTestTime: '2026-04-23 09:12',
     durationMs: 126,
-    failReason: ''
+    failReason: '',
+    dbProps: {
+      dbType: 'MySQL',
+      host: 'mes-db.example.com',
+      port: 3306,
+      database: 'mes_prod',
+      user: 'mes_readonly',
+      charset: 'utf8mb4'
+    }
   },
   {
     id: 10002,
     sourceCode: 'FINBI-API-008',
     sourceName: '经营分析 BI',
+    assetPath: {
+      c1: '经营服务',
+      c2: '经营分析',
+      c3: '满意度洞察'
+    },
     sourceType: 'bi',
     connectivityStatus: 1,
     lastTestTime: '2026-04-23 08:44',
     durationMs: 238,
-    failReason: ''
+    failReason: '',
+    biProps: {
+      biPlatform: 'QuickBI',
+      dashboardId: 'DA-2026-0018',
+      workspace: '经营分析空间',
+      refreshInterval: '1小时'
+    }
   },
   {
     id: 10003,
     sourceCode: 'CRM-API-015',
     sourceName: '售后服务接口',
+    assetPath: {
+      c1: '经营服务',
+      c2: '售后服务',
+      c3: '服务工单'
+    },
     sourceType: 'api',
     connectivityStatus: 2,
     lastTestTime: '2026-04-23 10:06',
     durationMs: 1845,
-    failReason: 'token 已过期，请重新获取访问凭证'
+    failReason: 'token 已过期，请重新获取访问凭证',
+    apiProps: {
+      apiUrl: 'https://crm.example.com/api/v1/service/tickets',
+      method: 'GET',
+      authType: 'Bearer Token',
+      timeout: 30000,
+      headers: '{"Content-Type":"application/json"}'
+    }
   },
   {
     id: 10004,
     sourceCode: 'QMS-DB-003',
     sourceName: '质量管理系统',
+    assetPath: {
+      c1: '制造运营',
+      c2: '质量管控',
+      c3: '质量缺陷'
+    },
     sourceType: 'db',
     connectivityStatus: 0,
     lastTestTime: '2026-04-22 17:21',
     durationMs: 0,
-    failReason: ''
+    failReason: '',
+    dbProps: {
+      dbType: 'PostgreSQL',
+      host: 'qms-db.example.com',
+      port: 5432,
+      database: 'qms_prod',
+      user: 'qms_ro',
+      charset: 'UTF8'
+    }
   },
   {
     id: 10005,
     sourceCode: 'SCM-API-012',
     sourceName: '供应链协同接口',
+    assetPath: {
+      c1: '经营服务',
+      c2: '售后服务',
+      c3: '服务工单'
+    },
     sourceType: 'api',
     connectivityStatus: 1,
     lastTestTime: '2026-04-23 09:58',
     durationMs: 412,
-    failReason: ''
+    failReason: '',
+    apiProps: {
+      apiUrl: 'https://scm.example.com/api/v1/cooperation',
+      method: 'POST',
+      authType: 'API Key',
+      timeout: 20000,
+      headers: '{"X-API-Key":"********"}'
+    }
   },
   {
     id: 10006,
     sourceCode: 'HR-BI-006',
     sourceName: '人效分析看板',
+    assetPath: {
+      c1: '组织经营',
+      c2: '人效运营',
+      c3: '出勤效能'
+    },
     sourceType: 'bi',
     connectivityStatus: 2,
     lastTestTime: '2026-04-23 07:53',
     durationMs: 1320,
-    failReason: 'token 已过期，请重新获取访问凭证'
+    failReason: 'token 已过期，请重新获取访问凭证',
+    biProps: {
+      biPlatform: 'SmartBI',
+      dashboardId: 'DA-2026-0009',
+      workspace: '组织人效空间',
+      refreshInterval: '30分钟'
+    }
   }
 ];
 
@@ -221,6 +378,11 @@ export const datasets: DatasetItem[] = [
     sourceType: 'db',
     datasetName: '生产异常日报数据集',
     sourceName: '制造执行系统',
+    assetPath: {
+      c1: '制造运营',
+      c2: '生产执行',
+      c3: '产线异常'
+    },
     queryMode: 'db_sql',
     queryDefinition:
       'SELECT factory_name AS factoryName,\n       line_name AS lineName,\n       alarm_count AS alarmCount,\n       alarm_rate AS alarmRate,\n       report_date AS reportDate\nFROM mes_alarm_daily\nWHERE report_date >= CURRENT_DATE - INTERVAL 7 DAY\nORDER BY report_date DESC\nLIMIT 20;',
@@ -231,6 +393,12 @@ export const datasets: DatasetItem[] = [
     referenceCount: 6,
     sampleCount: 2,
     updateTime: '2026-04-23 10:15',
+    fieldMappings: dataSourceFieldCatalog[10001].map(field => ({
+      originalKey: field.key,
+      displayTitle: field.title,
+      originalTitle: field.title,
+      fieldType: field.type
+    }))
   },
   {
     id: 20002,
@@ -238,6 +406,11 @@ export const datasets: DatasetItem[] = [
     sourceType: 'bi',
     datasetName: '经营分析周报数据集',
     sourceName: '经营分析 BI',
+    assetPath: {
+      c1: '经营服务',
+      c2: '经营分析',
+      c3: '满意度洞察'
+    },
     queryMode: 'direct_list',
     queryDefinition: '直连 BI 看板“经营分析 BI / 满意度周报”返回的列表结果，不做字段加工。',
     outputType: 'list',
@@ -247,6 +420,12 @@ export const datasets: DatasetItem[] = [
     referenceCount: 1,
     sampleCount: 2,
     updateTime: '2026-04-22 18:42',
+    fieldMappings: dataSourceFieldCatalog[10002].map(field => ({
+      originalKey: field.key,
+      displayTitle: field.title,
+      originalTitle: field.title,
+      fieldType: field.type
+    }))
   },
   {
     id: 20003,
@@ -254,6 +433,11 @@ export const datasets: DatasetItem[] = [
     sourceType: 'api',
     datasetName: '售后服务响应数据集',
     sourceName: '供应链协同接口',
+    assetPath: {
+      c1: '经营服务',
+      c2: '售后服务',
+      c3: '服务工单'
+    },
     queryMode: 'direct_list',
     queryDefinition: '直连 API `/crm/service/tickets/weekly` 返回的列表结果，不做字段加工。',
     outputType: 'list',
@@ -262,7 +446,13 @@ export const datasets: DatasetItem[] = [
     previewMessage: 'API 直连模式无需加工，当前样本列表可直接用于模板和监控。',
     referenceCount: 0,
     sampleCount: 2,
-    updateTime: '2026-04-23 11:06'
+    updateTime: '2026-04-23 11:06',
+    fieldMappings: dataSourceFieldCatalog[10005].map(field => ({
+      originalKey: field.key,
+      displayTitle: field.title,
+      originalTitle: field.title,
+      fieldType: field.type
+    }))
   }
 ];
 
@@ -273,7 +463,7 @@ export const channels: ChannelItem[] = [
     channelName: '飞书机器人-生产告警',
     channelType: 'feishu',
     channelStatus: 1,
-    owner: '制造质量组',
+    owner: '张三',
     endpoint: 'https://open.feishu.cn/open-apis/bot/v2/hook/feishu-prod-alert',
     secretMasked: 'fs_prod_****_alert',
     lastVerifyTime: '2026-04-23 09:20',
@@ -292,7 +482,7 @@ export const channels: ChannelItem[] = [
     channelName: '邮件网关-运营周报',
     channelType: 'mail',
     channelStatus: 1,
-    owner: '运营分析组',
+    owner: '张三',
     endpoint: 'smtp.exmail.qq.com:465',
     secretMasked: 'mail_pwd_****_weekly',
     lastVerifyTime: '2026-04-22 18:30',
@@ -311,7 +501,7 @@ export const channels: ChannelItem[] = [
     channelName: '门户待办中心',
     channelType: 'portal',
     channelStatus: 0,
-    owner: 'ITR 门户集成组',
+    owner: '李四',
     endpoint: 'https://portal.example.com/api/todo/create',
     secretMasked: 'portal_app_****_todo',
     lastVerifyTime: '2026-04-21 15:08',
@@ -330,7 +520,7 @@ export const channels: ChannelItem[] = [
     channelName: '短信网关-升级通知',
     channelType: 'sms',
     channelStatus: 2,
-    owner: '客户运营组',
+    owner: '王五',
     endpoint: 'https://sms-gateway.example.com/open/send',
     secretMasked: 'sms_sign_****_urgent',
     lastVerifyTime: '2026-04-23 08:10',
@@ -350,7 +540,13 @@ export const templates: TemplateItem[] = [
     id: 40001,
     templateCode: 'TPL-20260423-001',
     templateName: '生产异常日报模板',
+    templateDesc: '用于产线异常监控日报推送，突出异常数量、重点产线排行和分级处置建议。',
     templateType: 'html',
+    assetCategory: {
+      c1: '制造运营',
+      c2: '生产执行',
+      c3: '产线异常'
+    },
     editorMode: 'visual',
     datasetIds: [20001, 20002],
     datasetCount: 2,
@@ -389,7 +585,13 @@ export const templates: TemplateItem[] = [
     id: 40002,
     templateCode: 'TPL-20260422-002',
     templateName: '售后满意度周报模板',
+    templateDesc: '用于售后满意度周报群发，聚合核心评分趋势、区域波动和运营复盘摘要。',
     templateType: 'rich_text',
+    assetCategory: {
+      c1: '经营服务',
+      c2: '售后服务',
+      c3: '服务工单'
+    },
     editorMode: 'mixed',
     datasetIds: [20003],
     datasetCount: 1,
@@ -421,7 +623,13 @@ export const templates: TemplateItem[] = [
     id: 40003,
     templateCode: 'TPL-20260421-003',
     templateName: '经营分析快报模板',
+    templateDesc: '面向管理层的经营分析快报模板，适合展示重点指标趋势、风险提醒和行动建议。',
     templateType: 'html',
+    assetCategory: {
+      c1: '经营服务',
+      c2: '经营分析',
+      c3: '满意度洞察'
+    },
     editorMode: 'code',
     datasetIds: [20002],
     datasetCount: 1,

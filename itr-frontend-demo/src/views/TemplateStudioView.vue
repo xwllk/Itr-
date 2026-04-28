@@ -101,7 +101,13 @@ function resolveInitialTemplateId(): number {
 }
 
 function cloneTemplate(item: TemplateItem): TemplateItem {
-  return JSON.parse(JSON.stringify(item)) as TemplateItem;
+  const cloned = JSON.parse(JSON.stringify(item)) as TemplateItem;
+
+  if (typeof cloned.templateDesc !== 'string') {
+    cloned.templateDesc = '';
+  }
+
+  return cloned;
 }
 
 function createEmptyTemplate(): TemplateItem {
@@ -109,7 +115,9 @@ function createEmptyTemplate(): TemplateItem {
     id: 0,
     templateCode: '',
     templateName: '',
+    templateDesc: '',
     templateType: 'html',
+    assetCategory: null,
     editorMode: 'visual',
     datasetIds: [],
     datasetCount: 0,
