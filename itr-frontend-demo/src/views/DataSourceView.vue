@@ -5,6 +5,7 @@ import type { TablePaginationConfig } from 'ant-design-vue';
 import StatusTag from '@/components/StatusTag.vue';
 import { dataSources } from '@/mock/data';
 import type { AssetPath, DataSourceItem } from '@/types';
+import { getTableColumnProps } from '@/utils/table';
 
 type DataSourceType = DataSourceItem['sourceType'];
 
@@ -19,6 +20,14 @@ const sourceTypeColors: Record<DataSourceType, string> = {
   api: 'cyan',
   bi: 'purple'
 };
+
+function getSourceTypeLabel(record: DataSourceItem): string {
+  return sourceTypeLabels[record.sourceType];
+}
+
+function getSourceTypeColor(record: DataSourceItem): string {
+  return sourceTypeColors[record.sourceType];
+}
 
 const keyword = ref('');
 const activeId = ref<number | null>(dataSources[0]?.id ?? null);
@@ -154,7 +163,7 @@ const handleSearchChange = () => {
           <a-input v-model:value="keyword" placeholder="搜索数据源名称或编码" style="width: 220px" @change="handleSearchChange" />
           <a-select v-model:value="statusFilter" style="width: 140px" :options="[
             { label: '全部状态', value: 'all' },
-            { label: '未校验', value: 0 },
+            { label: '未测试', value: 0 },
             { label: '可用', value: 1 },
             { label: '不可用', value: 2 }
           ]" @change="handleSearchChange" />
@@ -178,29 +187,29 @@ const handleSearchChange = () => {
 
           <a-table :data-source="pagedSources" :pagination="pagination" :locale="{ emptyText: '当前筛选条件下暂无数据源' }"
             row-key="id" @change="handleTableChange">
-            <a-table-column title="数据源名称" key="sourceName">
+            <a-table-column v-bind="getTableColumnProps('text')" title="数据源名称" key="sourceName">
               <template #default="{ record }">
                 <button class="link-button" type="button" @click="activeId = record.id">
                   {{ record.sourceName }}
                 </button>
               </template>
             </a-table-column>
-            <a-table-column title="编码" data-index="sourceCode" key="sourceCode" />
-            <a-table-column title="类型" key="sourceType">
+            <a-table-column v-bind="getTableColumnProps('text')" title="编码" data-index="sourceCode" key="sourceCode" />
+            <a-table-column v-bind="getTableColumnProps('fixed')" title="类型" key="sourceType">
               <template #default="{ record }">
-                <a-tag :color="sourceTypeColors[record.sourceType]">
-                  {{ sourceTypeLabels[record.sourceType] }}
+                <a-tag :color="getSourceTypeColor(record)">
+                  {{ getSourceTypeLabel(record) }}
                 </a-tag>
               </template>
             </a-table-column>
-            <a-table-column title="状态" key="connectivityStatus">
+            <a-table-column v-bind="getTableColumnProps('fixed')" title="状态" key="connectivityStatus">
               <template #default="{ record }">
                 <StatusTag :value="record.connectivityStatus" type="source" />
               </template>
             </a-table-column>
-            <a-table-column title="延时(ms)" data-index="durationMs" key="durationMs" />
-            <a-table-column title="最近测试" data-index="lastTestTime" key="lastTestTime" />
-            <a-table-column title="操作" key="action" width="108">
+            <a-table-column v-bind="getTableColumnProps('number')" title="延时(ms)" data-index="durationMs" key="durationMs" />
+            <a-table-column v-bind="getTableColumnProps('text')" title="最近测试" data-index="lastTestTime" key="lastTestTime" />
+            <a-table-column v-bind="getTableColumnProps('action')" title="操作" key="action" width="108">
               <template #default="{ record }">
                 <a-button size="small" type="link" :loading="loadingId === record.id" @click="runTest(record)">
                   测试

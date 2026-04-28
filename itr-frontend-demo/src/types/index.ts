@@ -171,6 +171,7 @@ export interface TaskItem {
   remark: string;
   templateId: number;
   templateName: string;
+  templateDatasetIds?: number[];
   status: number;
   effectiveTime: string;
   slaLevel: string;

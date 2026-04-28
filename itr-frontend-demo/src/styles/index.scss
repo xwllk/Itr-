@@ -57,3 +57,25 @@ a {
   font-size: 17px;
   font-weight: 700;
 }
+
+.typed-table-header {
+  color: #383874;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.typed-table-cell {
+  color: #1a1a38;
+}
+
+.typed-table-cell--number,
+.typed-table-header--number {
+  font-variant-numeric: tabular-nums;
+}
+
+.typed-table-cell--fixed,
+.typed-table-cell--action,
+.typed-table-header--fixed,
+.typed-table-header--action {
+  letter-spacing: 0.02em;
+}

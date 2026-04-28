@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 
 import { monitorResults } from '@/mock/data';
 import StatusTag from '@/components/StatusTag.vue';
+import { getTableColumnProps } from '@/utils/table';
 
 const statusFilter = ref<'all' | 'not_hit' | 'hit' | 'fail'>('all');
 const activeId = ref<number>(monitorResults[0].id);
@@ -46,22 +47,22 @@ const activeResult = computed(() => {
           :pagination="false"
           row-key="id"
         >
-          <a-table-column title="结果编码" key="monitorCode">
+          <a-table-column v-bind="getTableColumnProps('text')" title="结果编码" key="monitorCode">
             <template #default="{ record }">
               <button class="link-button" type="button" @click="activeId = record.id">
                 {{ record.monitorCode }}
               </button>
             </template>
           </a-table-column>
-          <a-table-column title="任务" data-index="taskName" key="taskName" />
-          <a-table-column title="监控类型" data-index="monitorType" key="monitorType" />
-          <a-table-column title="状态" key="monitorStatus">
+          <a-table-column v-bind="getTableColumnProps('text')" title="任务" data-index="taskName" key="taskName" />
+          <a-table-column v-bind="getTableColumnProps('fixed')" title="监控类型" data-index="monitorType" key="monitorType" />
+          <a-table-column v-bind="getTableColumnProps('fixed')" title="状态" key="monitorStatus">
             <template #default="{ record }">
               <StatusTag :value="record.monitorStatus" type="monitor" />
             </template>
           </a-table-column>
-          <a-table-column title="命中级别" data-index="hitLevel" key="hitLevel" />
-          <a-table-column title="时间" data-index="monitorTime" key="monitorTime" />
+          <a-table-column v-bind="getTableColumnProps('fixed')" title="命中级别" data-index="hitLevel" key="hitLevel" />
+          <a-table-column v-bind="getTableColumnProps('text')" title="时间" data-index="monitorTime" key="monitorTime" />
         </a-table>
       </a-card>
 

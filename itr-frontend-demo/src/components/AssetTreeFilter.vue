@@ -99,11 +99,7 @@ function clearSelection() {
     </template>
 
     <div class="asset-tree-card__toolbar">
-      <a-input
-        v-model:value="keyword"
-        placeholder="搜索业务域、主题或对象"
-        allow-clear
-      />
+      <a-input v-model:value="keyword" placeholder="搜索业务域、主题或对象" allow-clear />
       <a-button size="small" @click="clearSelection">全部</a-button>
     </div>
 
@@ -112,15 +108,8 @@ function clearSelection() {
       <strong>{{ selectedTrail.length ? selectedTrail.join(' / ') : '全部' }}</strong>
     </div>
 
-    <a-tree
-      block-node
-      default-expand-all
-      :tree-data="filteredTreeData"
-      :expanded-keys="expandedKeys"
-      :selected-keys="selectedKey ? [selectedKey] : []"
-      @select="handleSelect"
-      @expand="handleExpand"
-    >
+    <a-tree block-node default-expand-all :tree-data="filteredTreeData" :expanded-keys="expandedKeys"
+      :selected-keys="selectedKey ? [selectedKey] : []" @select="handleSelect" @expand="handleExpand">
       <template #title="{ title, level, datasetCount }">
         <div class="asset-tree-node">
           <span class="asset-tree-node__badge" :class="`asset-tree-node__badge--${level}`">
@@ -204,33 +193,26 @@ function clearSelection() {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 28px;
-  height: 28px;
-  padding: 0 6px;
-  border-radius: 8px;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 0px;
+  border-radius: 5px;
   color: #fff;
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 16px;
   letter-spacing: 0.02em;
   box-shadow: 0 4px 10px rgba(31, 42, 68, 0.1);
 }
 
 .asset-tree-node__badge--c1 {
-  background: linear-gradient(180deg, #2f3440 0%, #222733 100%);
-  font-size: 12px;
-  font-weight: 800;
+  background: linear-gradient(180deg, #222733 0%, #222733 100%);
 }
 
 .asset-tree-node__badge--c2 {
-  background: linear-gradient(180deg, #4c5466 0%, #3f4657 100%);
-  font-size: 11px;
-  font-weight: 700;
+  background: linear-gradient(180deg, #727272 0%, #727272 100%);
 }
 
 .asset-tree-node__badge--c3 {
-  background: linear-gradient(180deg, #6a7288 0%, #5b6479 100%);
-  font-size: 10px;
-  font-weight: 600;
+  background: linear-gradient(180deg, #c2c4c3 0%, #c2c4c3 100%);
 }
 
 .asset-tree-node__label {

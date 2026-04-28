@@ -32,6 +32,7 @@ import {
   assetTreeNodes,
   dataSourceFieldCatalog,
   dataSourceSampleRows,
+  dataSources,
   datasets,
   tasks,
   templates as templateSeed
@@ -45,9 +46,11 @@ import type {
   TemplateItem,
   TemplateStatus
 } from '@/types';
+import { getTableColumnProps } from '@/utils/table';
 
 interface FilterState {
   keyword: string;
+  templateType?: string;
   status?: TemplateStatus;
 }
 
@@ -104,6 +107,13 @@ interface AiAssistForm {
   maxRound: number;
 }
 
+interface AiConversationMessage {
+  id: string;
+  role: 'assistant' | 'user';
+  content: string;
+  createdAt: string;
+}
+
 interface LibraryTreeNode extends AssetTreeNode {
   datasetCount?: number;
   statusText?: string;
@@ -115,6 +125,14 @@ type EditorCanvasMode = 'desktop' | 'mobile' | 'raw';
 
 type EditorStepKey = 'base' | 'template' | 'preview';
 
+interface EditorFieldTreeNode {
+  key: string;
+  title: string;
+  type: 'group' | 'field';
+  children?: EditorFieldTreeNode[];
+  field?: EditorFieldOption;
+}
+
 interface EditorTempDraftPayload {
   savedAt: string;
   activeTab: EditorStepKey;
@@ -124,6 +142,9 @@ interface EditorTempDraftPayload {
   imageSnapshotReady: boolean;
   aiImagePreviewUrl?: string;
   aiImageName?: string;
+  aiPromptCollapsed?: boolean;
+  aiFollowupPrompt?: string;
+  aiConversation?: AiConversationMessage[];
 }
 
 const capabilityCards: CapabilityCard[] = [
@@ -173,6 +194,16 @@ const editorActiveTab = ref<EditorStepKey>('base');
 const editorTempSavedAt = ref('');
 const editorCategoryKeyword = ref('');
 const editorCategoryExpandedKeys = ref<string[]>([]);
+const createDatasetModalVisible = ref(false);
+const createDatasetForm = ref({
+  datasetName: '',
+  sourceId: 0,
+  assetCategoryKey: '',
+  queryDefinition: '',
+  status: 0
+});
+const editorFieldTreeExpandedKeys = ref<string[]>([]);
+const editorFieldTab = ref<'system' | 'dataset'>('system');
 const editorSidebarMode = ref<EditorSidebarMode>('ai');
 const editorCanvasMode = ref<EditorCanvasMode>('desktop');
 const editorForm = ref<TemplateItem>(createEmptyTemplate());
@@ -192,6 +223,10 @@ const editorImageSnapshotReady = ref(false);
 const aiAssistImagePreviewUrl = ref('');
 const aiAssistImageName = ref('');
 const aiAssistForm = ref<AiAssistForm>(createDefaultAiAssistForm());
+const editorAiPromptCollapsed = ref(false);
+const editorAiFollowupPrompt = ref('');
+const editorAiOptimizing = ref(false);
+const editorAiConversation = ref<AiConversationMessage[]>([]);
 const EDITOR_TEMP_DRAFT_KEY = 'itr-template-library-create-draft';
 const editorStepOrder: EditorStepKey[] = ['base', 'template', 'preview'];
 const editorStepItems = [
@@ -269,6 +304,18 @@ function nowString(): string {
   )}:${pad(now.getMinutes())}`;
 }
 
+function createAiConversationMessage(
+  role: AiConversationMessage['role'],
+  content: string
+): AiConversationMessage {
+  return {
+    id: `ai-msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    role,
+    content,
+    createdAt: nowString()
+  };
+}
+
 function generateTemplateCode(): string {
   const nextSeq = String(templates.value.length + 1).padStart(3, '0');
   const now = new Date();
@@ -276,9 +323,15 @@ function generateTemplateCode(): string {
   return `TPL-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${nextSeq}`;
 }
 
-function getDatasetsByIds(datasetIds: number[]): DatasetItem[] {
-  return datasets.filter((item) => datasetIds.includes(item.id));
+function getEnabledDatasets(): DatasetItem[] {
+  return datasets.filter((item) => item.status === 1);
 }
+
+function getDatasetsByIds(datasetIds: number[]): DatasetItem[] {
+  return getEnabledDatasets().filter((item) => datasetIds.includes(item.id));
+}
+
+const enabledDatasetCount = computed(() => getEnabledDatasets().length);
 
 function buildEditorDatasetTreeNodes(datasetItems: DatasetItem[]): EditorDatasetTreeNode[] {
   const levelOneMap = new Map<string, { key: string; title: string; children: Map<string, { key: string; title: string; children: Map<string, EditorDatasetTreeNode[]> }> }>();
@@ -396,7 +449,7 @@ function getDatasetStatusText(status: DatasetItem['status']): string {
 
 function buildDefaultSample(datasetIds: number[]): string {
   const rows = datasetIds.flatMap((datasetId) => {
-    const dataset = datasets.find((item) => item.id === datasetId);
+    const dataset = getDatasetsByIds(datasetIds).find((item) => item.id === datasetId);
     if (!dataset) {
       return [];
     }
@@ -554,6 +607,19 @@ function resetEditorRuntime(template: TemplateItem): void {
   editorImageSnapshotReady.value = false;
   editorSidebarMode.value = template.templateType === 'html' ? 'ai' : 'binding';
   editorCanvasMode.value = 'desktop';
+  editorAiPromptCollapsed.value =
+    template.templateType === 'html' && Boolean(template.htmlContent.trim());
+  editorAiFollowupPrompt.value = '';
+  editorAiOptimizing.value = false;
+  editorAiConversation.value =
+    template.templateType === 'html' && template.htmlContent.trim()
+      ? [
+        createAiConversationMessage(
+          'assistant',
+          '当前 HTML 草稿已就绪，可以继续描述你想优化的布局、字段区块、信息层级或操作区，我会基于现有内容继续调整。'
+        )
+      ]
+      : [];
   void nextTick(() => syncRichTextEditor());
 }
 
@@ -607,8 +673,22 @@ function handleEditorTemplateTypeChange(value: TemplateItem['templateType']): vo
   editorSidebarMode.value = value === 'html' ? 'ai' : 'binding';
   if (value !== 'html') {
     editorCanvasMode.value = 'desktop';
+    editorAiPromptCollapsed.value = false;
+    editorAiFollowupPrompt.value = '';
+    editorAiConversation.value = [];
+    editorAiOptimizing.value = false;
+  } else {
+    editorAiPromptCollapsed.value = Boolean(editorForm.value.htmlContent.trim());
+    if (editorForm.value.htmlContent.trim() && !editorAiConversation.value.length) {
+      editorAiConversation.value = [
+        createAiConversationMessage(
+          'assistant',
+          'HTML 草稿已存在，可以继续给我新的优化指令，我会在当前版本上继续调整。'
+        )
+      ];
+    }
   }
-  
+
   // 当模板类型不是消息模板时，重置附件选择
   if (value !== 'rich_text') {
     editorForm.value.hasAttachment = false;
@@ -996,11 +1076,15 @@ const libraryProfiles = computed(() => {
       if (filters.value.status !== undefined && item.status !== filters.value.status) {
         return false;
       }
+      if (filters.value.templateType && item.templateType !== filters.value.templateType) {
+        return false;
+      }
       if (keyword) {
         const searchText = [
           item.templateName,
           item.templateCode,
           item.templateDesc,
+          profile.templateType,
           profile.businessDomain,
           profile.deliveryType,
           profile.assetLabels.join(' '),
@@ -1036,7 +1120,7 @@ const activeTemplatePreviewHtml = computed(() =>
   buildTemplatePreviewHtml(activeTemplate.value, activeTemplatePreviewSample.value, activeTemplateFieldOptions.value)
 );
 const editorSelectedDatasets = computed(() => getDatasetsByIds(editorForm.value.datasetIds));
-const editorDatasetTree = computed<EditorDatasetTreeNode[]>(() => buildEditorDatasetTreeNodes(datasets));
+const editorDatasetTree = computed<EditorDatasetTreeNode[]>(() => buildEditorDatasetTreeNodes(getEnabledDatasets()));
 
 // 构建包含分类和数据集的树形结构
 interface EditorCategoryTreeNode {
@@ -1052,12 +1136,12 @@ const editorCategoryTree = computed<EditorCategoryTreeNode[]>(() => {
   const buildCategoryTree = (nodes: AssetTreeNode[]): EditorCategoryTreeNode[] => {
     return nodes.map(node => {
       const children: (EditorCategoryTreeNode | EditorDatasetTreeNode)[] = [];
-      
+
       // 递归处理子分类
       if (node.children && node.children.length > 0) {
         children.push(...buildCategoryTree(node.children));
       }
-      
+
       // 如果是 c3 级别，添加对应的数据集
       if (node.level === 'c3') {
         // 从 key 中提取路径
@@ -1069,26 +1153,26 @@ const editorCategoryTree = computed<EditorCategoryTreeNode[]>(() => {
         } else if (node.key.startsWith('c1:')) {
           nodePath = node.key.slice(3);
         }
-        
+
         const pathParts = nodePath.split('/');
-        
+
         // 匹配数据集
-        const targetDatasets = datasets.filter(dataset => {
+        const targetDatasets = getEnabledDatasets().filter(dataset => {
           if (node.level === 'c3' && pathParts.length >= 3) {
             return dataset.assetPath.c1 === pathParts[0] &&
-                   dataset.assetPath.c2 === pathParts[1] &&
-                   dataset.assetPath.c3 === pathParts[2];
+              dataset.assetPath.c2 === pathParts[1] &&
+              dataset.assetPath.c3 === pathParts[2];
           }
           if (node.level === 'c2' && pathParts.length >= 2) {
             return dataset.assetPath.c1 === pathParts[0] &&
-                   dataset.assetPath.c2 === pathParts[1];
+              dataset.assetPath.c2 === pathParts[1];
           }
           if (node.level === 'c1' && pathParts.length >= 1) {
             return dataset.assetPath.c1 === pathParts[0];
           }
           return false;
         });
-        
+
         targetDatasets.forEach(dataset => {
           children.push({
             key: `dataset:${dataset.id}`,
@@ -1097,7 +1181,7 @@ const editorCategoryTree = computed<EditorCategoryTreeNode[]>(() => {
           });
         });
       }
-      
+
       // 计算该分类下的所有数据集数量（包括子分类）
       let totalDatasetCount = 0;
       const countDatasets = (nodes: (EditorCategoryTreeNode | EditorDatasetTreeNode)[]): number => {
@@ -1111,11 +1195,11 @@ const editorCategoryTree = computed<EditorCategoryTreeNode[]>(() => {
         });
         return count;
       };
-      
+
       if (children.length > 0) {
         totalDatasetCount = countDatasets(children);
       }
-      
+
       return {
         ...node,
         children: children.length > 0 ? children : undefined,
@@ -1123,32 +1207,32 @@ const editorCategoryTree = computed<EditorCategoryTreeNode[]>(() => {
       };
     });
   };
-  
+
   return buildCategoryTree(assetTreeNodes);
 });
 
 // 筛选分类树
 const filteredEditorCategoryTree = computed(() => {
   const keyword = editorCategoryKeyword.value.trim().toLowerCase();
-  
+
   if (!keyword) {
     return editorCategoryTree.value;
   }
-  
+
   const filterTree = (nodes: (EditorCategoryTreeNode | EditorDatasetTreeNode)[]): (EditorCategoryTreeNode | EditorDatasetTreeNode)[] => {
     return nodes.reduce((result, node) => {
       if ('dataset' in node) {
         // 数据集节点
         const dataset = node.dataset;
-        if (dataset?.datasetName.toLowerCase().includes(keyword) || 
-            dataset?.sourceName.toLowerCase().includes(keyword)) {
+        if (dataset?.datasetName.toLowerCase().includes(keyword) ||
+          dataset?.sourceName.toLowerCase().includes(keyword)) {
           result.push(node);
         }
       } else {
         // 分类节点
         const children = node.children ? filterTree(node.children) : [];
         const titleMatch = node.title.toLowerCase().includes(keyword);
-        
+
         if (titleMatch || children.length > 0) {
           result.push({
             ...node,
@@ -1159,7 +1243,7 @@ const filteredEditorCategoryTree = computed(() => {
       return result;
     }, [] as (EditorCategoryTreeNode | EditorDatasetTreeNode)[]);
   };
-  
+
   return filterTree(editorCategoryTree.value) as EditorCategoryTreeNode[];
 });
 
@@ -1174,13 +1258,85 @@ watch(filteredEditorCategoryTree, (tree) => {
       return keys;
     }, [] as string[]);
   };
-  
+
   editorCategoryExpandedKeys.value = collectKeys(tree);
 }, { immediate: true });
 
 // 清除分类筛选
 const clearEditorCategoryFilter = () => {
   editorCategoryKeyword.value = '';
+};
+
+const toggleFieldTreeNode = (key: string) => {
+  const index = editorFieldTreeExpandedKeys.value.indexOf(key);
+  if (index === -1) {
+    editorFieldTreeExpandedKeys.value.push(key);
+  } else {
+    editorFieldTreeExpandedKeys.value.splice(index, 1);
+  }
+};
+
+const openCreateDatasetModal = (categoryKey?: string) => {
+  createDatasetForm.value = {
+    datasetName: '',
+    sourceId: dataSources.length > 0 ? dataSources[0].id : 0,
+    assetCategoryKey: categoryKey || '',
+    queryDefinition: '',
+    status: 0
+  };
+  createDatasetModalVisible.value = true;
+};
+
+const closeCreateDatasetModal = () => {
+  createDatasetModalVisible.value = false;
+};
+
+const saveCreateDataset = () => {
+  if (!createDatasetForm.value.datasetName) {
+    message.warning('请输入数据集名称');
+    return;
+  }
+
+  if (!createDatasetForm.value.assetCategoryKey) {
+    message.warning('请选择分类');
+    return;
+  }
+
+  const assetPath = parseAssetCategoryKey(createDatasetForm.value.assetCategoryKey);
+  if (!assetPath) {
+    message.warning('请选择有效的分类（C3级别）');
+    return;
+  }
+
+  const source = dataSources.find(ds => ds.id === createDatasetForm.value.sourceId);
+  if (!source) {
+    message.warning('请选择数据源');
+    return;
+  }
+
+  const newDataset: DatasetItem = {
+    id: Math.max(...datasets.map(ds => ds.id)) + 1,
+    sourceId: source.id,
+    sourceType: source.sourceType,
+    datasetName: createDatasetForm.value.datasetName,
+    sourceName: source.sourceName,
+    assetPath,
+    queryMode: 'db_sql',
+    queryDefinition: createDatasetForm.value.queryDefinition,
+    outputType: 'list',
+    status: createDatasetForm.value.status,
+    previewPassed: true,
+    previewMessage: '预览成功',
+    referenceCount: 0,
+    sampleCount: 10,
+    updateTime: new Date().toISOString().replace('T', ' ').slice(0, 19),
+    fieldMappings: []
+  };
+
+  datasets.push(newDataset);
+
+  message.success('数据集新增成功');
+  closeCreateDatasetModal();
 };
 const editorAssetCategoryTreeData = computed(() => buildAssetCategoryTreeOptions(assetTreeNodes));
 const editorBaseFieldOptions = computed<EditorFieldOption[]>(() =>
@@ -1193,11 +1349,121 @@ const editorFieldOptions = computed<EditorFieldOption[]>(() => [
   ...editorBaseFieldOptions.value,
   ...editorDatasetFieldOptions.value
 ]);
+const editorFieldTree = computed<EditorFieldTreeNode[]>(() => {
+  const tree: EditorFieldTreeNode[] = [];
+
+  // 1. 系统字段（包含创建对象和推送对象）
+  const systemFieldGroup: EditorFieldTreeNode = {
+    key: 'system',
+    title: '系统字段',
+    type: 'group',
+    children: [
+      // 1.1 模板创建对象（子分组）
+      {
+        key: 'template',
+        title: '模板创建对象',
+        type: 'group',
+        children: [
+          { key: 'templateCreator', title: '创建人', type: 'field', field: { key: 'templateCreator', title: '创建人', type: 'string', datasetName: '模板创建对象' } },
+          { key: 'templateCreateTime', title: '创建时间', type: 'field', field: { key: 'templateCreateTime', title: '创建时间', type: 'string', datasetName: '模板创建对象' } },
+          { key: 'templateUpdater', title: '更新人', type: 'field', field: { key: 'templateUpdater', title: '更新人', type: 'string', datasetName: '模板创建对象' } },
+          { key: 'templateUpdateTime', title: '更新时间', type: 'field', field: { key: 'templateUpdateTime', title: '更新时间', type: 'string', datasetName: '模板创建对象' } },
+          { key: 'templateStatus', title: '模板状态', type: 'field', field: { key: 'templateStatus', title: '模板状态', type: 'string', datasetName: '模板创建对象' } },
+          ...editorBaseFieldOptions.value.map(field => ({
+            key: field.key,
+            title: field.title,
+            type: 'field' as const,
+            field
+          }))
+        ]
+      },
+      // 1.2 推送对象（子分组）
+      {
+        key: 'push',
+        title: '推送对象',
+        type: 'group',
+        children: [
+          { key: 'pushUserName', title: '姓名', type: 'field', field: { key: 'pushUserName', title: '姓名', type: 'string', datasetName: '推送对象' } },
+          { key: 'pushUserNo', title: '工号', type: 'field', field: { key: 'pushUserNo', title: '工号', type: 'string', datasetName: '推送对象' } },
+          { key: 'pushEvent', title: '推送事件', type: 'field', field: { key: 'pushEvent', title: '推送事件', type: 'string', datasetName: '推送对象' } },
+          { key: 'pushTime', title: '推送时间', type: 'field', field: { key: 'pushTime', title: '推送时间', type: 'string', datasetName: '推送对象' } },
+          { key: 'pushChannel', title: '推送渠道', type: 'field', field: { key: 'pushChannel', title: '推送渠道', type: 'string', datasetName: '推送对象' } },
+          { key: 'pushStatus', title: '推送状态', type: 'field', field: { key: 'pushStatus', title: '推送状态', type: 'string', datasetName: '推送对象' } }
+        ]
+      }
+    ]
+  };
+  tree.push(systemFieldGroup);
+
+  // 2. 数据集字段（平级，按数据集分组）
+  const datasetGroup: EditorFieldTreeNode = {
+    key: 'dataset',
+    title: '数据集字段',
+    type: 'group',
+    children: []
+  };
+
+  const datasetsById = new Map<string, EditorFieldTreeNode>();
+  getDatasetsByIds(editorForm.value.datasetIds).forEach(dataset => {
+    const datasetNode: EditorFieldTreeNode = {
+      key: `dataset-${dataset.id}`,
+      title: dataset.datasetName,
+      type: 'group',
+      children: []
+    };
+
+    const fieldCatalog = dataSourceFieldCatalog[dataset.sourceId] ?? [];
+    fieldCatalog.forEach(field => {
+      datasetNode.children?.push({
+        key: field.key,
+        title: field.title,
+        type: 'field',
+        field: {
+          ...field,
+          datasetName: dataset.datasetName
+        }
+      });
+    });
+
+    if (datasetNode.children && datasetNode.children.length > 0) {
+      datasetsById.set(dataset.datasetName, datasetNode);
+    }
+  });
+
+  datasetGroup.children = Array.from(datasetsById.values());
+  if (datasetGroup.children.length > 0) {
+    tree.push(datasetGroup);
+  }
+
+  return tree;
+});
+
+// 默认展开所有分组
+const expandedKeysInit = computed(() => {
+  const keys: string[] = ['template', 'push'];
+  // 添加所有数据集分组的 key
+  if (editorFieldTree.value[1]?.children) {
+    editorFieldTree.value[1].children.forEach(child => {
+      if (child.type === 'group') {
+        keys.push(child.key);
+      }
+    });
+  }
+  return keys;
+});
+
+// 同步展开的 keys
+const syncExpandedKeys = () => {
+  editorFieldTreeExpandedKeys.value = [...expandedKeysInit.value];
+};
 const editorPreviewPassed = computed(
   () => Boolean(editorPreviewHtml.value) && !editorPreviewWarnings.value.length
 );
 const isEditorHtmlTemplate = computed(() => editorForm.value.templateType === 'html');
 const isEditorMessageTemplate = computed(() => editorForm.value.templateType === 'rich_text');
+const editorAiDraftReady = computed(
+  () => isEditorHtmlTemplate.value && Boolean(editorForm.value.htmlContent.trim())
+);
 const isEditorSteppedMode = computed(
   () => editorMode.value === 'create' || editorMode.value === 'edit'
 );
@@ -1223,15 +1489,6 @@ const editorProgressDescription = computed(() => {
   }
 
   return '编辑模式支持自由切换任一步，修改后可直接保存。';
-});
-const editorActionHint = computed(() => {
-  if (isEditorCreateMode.value) {
-    return '当前步骤内容未完成时不能进入下一步，建议阶段性点击“暂存”。';
-  }
-  if (isEditorFreeStepMode.value) {
-    return '可直接点击任一步节点切换，当前步骤修改后可立即保存。';
-  }
-  return '';
 });
 
 function getDatasetFieldOptions(dataset: DatasetItem): EditorFieldOption[] {
@@ -1305,12 +1562,12 @@ const libraryTreeData = computed<LibraryTreeNode[]>(() => {
       const templateChildren =
         node.level === 'c3'
           ? scopedProfiles.map((item) => ({
-              title: item.templateName,
-              key: buildTemplateLeafKey(node.key, item.id),
-              level: 'c3' as const,
-              datasetCount: item.referenceTaskCount,
-              statusText: item.deliveryType
-            }))
+            title: item.templateName,
+            key: buildTemplateLeafKey(node.key, item.id),
+            level: 'c3' as const,
+            datasetCount: item.referenceTaskCount,
+            statusText: item.deliveryType
+          }))
           : [];
       const children = [...branchChildren, ...templateChildren];
 
@@ -1472,6 +1729,7 @@ function clearLibrarySelection(): void {
 function resetFilters(): void {
   filters.value = {
     keyword: '',
+    templateType: '',
     status: undefined
   };
   libraryKeyword.value = '';
@@ -1507,12 +1765,12 @@ function normalizeEditorForm(): TemplateItem {
   draft.editorMode = 'mixed';
   draft.datasetCount = draft.datasetIds.length;
   draft.editorSchema = buildEditorSchema(draft);
-  
+
   // 确保 hasAttachment 字段有默认值
   if (draft.hasAttachment === undefined) {
     draft.hasAttachment = false;
   }
-  
+
   return draft;
 }
 
@@ -1523,6 +1781,10 @@ function clearEditorTempDraft(showMessage = false): void {
   editorTempSavedAt.value = '';
   aiAssistImagePreviewUrl.value = '';
   aiAssistImageName.value = '';
+  editorAiPromptCollapsed.value = false;
+  editorAiFollowupPrompt.value = '';
+  editorAiConversation.value = [];
+  editorAiOptimizing.value = false;
   if (showMessage) {
     message.success('新增模板暂存已清空。');
   }
@@ -1566,6 +1828,14 @@ function loadEditorTempDraft(): boolean {
     editorPreviewSampleText.value =
       payload.previewSampleText || buildDefaultSample(editorForm.value.datasetIds);
     editorImageSnapshotReady.value = Boolean(payload.imageSnapshotReady);
+    editorAiPromptCollapsed.value =
+      payload.aiPromptCollapsed ??
+      (editorForm.value.templateType === 'html' && Boolean(editorForm.value.htmlContent.trim()));
+    editorAiFollowupPrompt.value = payload.aiFollowupPrompt ?? '';
+    editorAiConversation.value = payload.aiConversation?.length
+      ? payload.aiConversation.map((item) => ({ ...item }))
+      : editorAiConversation.value;
+    syncExpandedKeys();
     message.info('已恢复上次新增模板的暂存内容。');
     return true;
   } catch {
@@ -1593,7 +1863,10 @@ function saveEditorTempDraft(): void {
     aiAssistForm: { ...aiAssistForm.value },
     imageSnapshotReady: editorImageSnapshotReady.value,
     aiImagePreviewUrl: aiAssistImagePreviewUrl.value,
-    aiImageName: aiAssistImageName.value
+    aiImageName: aiAssistImageName.value,
+    aiPromptCollapsed: editorAiPromptCollapsed.value,
+    aiFollowupPrompt: editorAiFollowupPrompt.value,
+    aiConversation: editorAiConversation.value.map((item) => ({ ...item }))
   };
 
   if (typeof window !== 'undefined') {
@@ -1640,7 +1913,7 @@ function validateEditorStep(step: EditorStepKey, showMessage = true): boolean {
       }
       return false;
     }
-    
+
     // 当选择消息模板时，附件配置为必填
     if (draft.templateType === 'rich_text' && draft.hasAttachment === undefined) {
       if (showMessage) {
@@ -1732,6 +2005,7 @@ function createTemplate(): void {
     editorTempSavedAt.value = '';
     resetEditorRuntime(editorForm.value);
   }
+  syncExpandedKeys();
   editorOpen.value = true;
 }
 
@@ -1746,6 +2020,7 @@ function editTemplate(): void {
   editorForm.value.templateType = activeTemplate.value.templateType ?? 'html';
   editorForm.value.editorMode = 'mixed';
   resetEditorRuntime(editorForm.value);
+  syncExpandedKeys();
   editorOpen.value = true;
 }
 
@@ -1789,12 +2064,24 @@ function refreshEditorSample(): void {
 }
 
 function addDatasetToEditor(datasetId: number): void {
+  const dataset = datasets.find((item) => item.id === datasetId);
+
+  if (!dataset) {
+    return;
+  }
+
+  if (dataset.status !== 1) {
+    message.warning('仅启用状态的数据集允许关联到内容模板。');
+    return;
+  }
+
   if (editorForm.value.datasetIds.includes(datasetId)) {
     return;
   }
 
   editorForm.value.datasetIds = [...editorForm.value.datasetIds, datasetId];
   refreshEditorSample();
+  syncExpandedKeys();
   message.success('数据集已加入模板。');
 }
 
@@ -1805,6 +2092,7 @@ function removeDatasetFromEditor(datasetId: number): void {
 
   editorForm.value.datasetIds = editorForm.value.datasetIds.filter((item) => item !== datasetId);
   refreshEditorSample();
+  syncExpandedKeys();
   message.success('数据集已移出模板。');
 }
 
@@ -1954,6 +2242,15 @@ function generateEditorHtmlDraft(): void {
     </section>
   `.trim();
   editorCanvasMode.value = 'desktop';
+  editorAiPromptCollapsed.value = true;
+  editorAiFollowupPrompt.value = '';
+  editorAiConversation.value = [
+    createAiConversationMessage('user', aiAssistForm.value.promptText.trim()),
+    createAiConversationMessage(
+      'assistant',
+      '首版 HTML 草稿已生成。你可以继续告诉我想优化的模块，比如头部摘要、指标卡、明细表、操作按钮或字段展示顺序，我会在当前 HTML 上继续调整。'
+    )
+  ];
   void nextTick(() => syncRichTextEditor());
 
   editorReviewHints.value = [
@@ -1962,6 +2259,158 @@ function generateEditorHtmlDraft(): void {
     '保存或发布前执行预览，确认样本数据渲染无缺失。'
   ];
   message.success('AI 已生成 HTML 草稿，并回填到模板内容。');
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function insertHtmlBeforeClosingSection(html: string, sectionHtml: string): string {
+  const closingTag = '</section>';
+  const index = html.lastIndexOf(closingTag);
+
+  if (index === -1) {
+    return `${html}\n${sectionHtml}`;
+  }
+
+  return `${html.slice(0, index)}${sectionHtml}\n${html.slice(index)}`;
+}
+
+function buildOptimizationSection(prompt: string): { sectionHtml: string; reply: string } {
+  const safePrompt = escapeHtml(prompt.trim());
+
+  if (/指标|概览|统计|卡片/.test(prompt)) {
+    return {
+      sectionHtml: `
+        <section class="ai-modal-template__section ai-modal-template__section--followup">
+          <div>
+            <h3>AI 优化指标区</h3>
+            <span>summary</span>
+          </div>
+          <p>按你的要求补充了一组更适合顶部展示的概览指标，便于首屏快速读取关键结果。</p>
+          <p>优化指令：${safePrompt}</p>
+        </section>
+      `.trim(),
+      reply: '已补强概览指标区，首屏信息会更集中，适合继续叠加字段或状态说明。'
+    };
+  }
+
+  if (/表格|明细|列表|清单/.test(prompt)) {
+    return {
+      sectionHtml: `
+        <section class="ai-modal-template__section ai-modal-template__section--followup">
+          <div>
+            <h3>AI 优化明细区</h3>
+            <span>table</span>
+          </div>
+          <p>已补充面向异常明细的展示区，适合继续绑定字段并扩展为表格或分组清单。</p>
+          <p>优化指令：${safePrompt}</p>
+        </section>
+      `.trim(),
+      reply: '已补充明细承载区，后续可以继续让我把它细化成更明确的表格结构。'
+    };
+  }
+
+  if (/按钮|处置|操作|动作|CTA/.test(prompt)) {
+    return {
+      sectionHtml: `
+        <section class="ai-modal-template__section ai-modal-template__section--followup">
+          <div>
+            <h3>AI 优化操作区</h3>
+            <span>action</span>
+          </div>
+          <p>已补充用于处置建议和跳转动作的区域，方便后续加入按钮、链接或闭环入口。</p>
+          <p>优化指令：${safePrompt}</p>
+        </section>
+      `.trim(),
+      reply: '已把操作区补出来了，适合继续优化按钮文案、优先级和跳转关系。'
+    };
+  }
+
+  if (/头部|标题|摘要|说明|导语/.test(prompt)) {
+    return {
+      sectionHtml: `
+        <section class="ai-modal-template__section ai-modal-template__section--followup">
+          <div>
+            <h3>AI 优化摘要区</h3>
+            <span>header</span>
+          </div>
+          <p>已补充更清晰的页面导语和摘要承载位，方便展示业务背景、时间范围和关键提醒。</p>
+          <p>优化指令：${safePrompt}</p>
+        </section>
+      `.trim(),
+      reply: '已增强头部摘要区，页面开场信息会更完整。'
+    };
+  }
+
+  return {
+    sectionHtml: `
+      <section class="ai-modal-template__section ai-modal-template__section--followup">
+        <div>
+          <h3>AI 优化补充区</h3>
+          <span>refine</span>
+        </div>
+        <p>已根据你的补充要求预留新的信息承载位，当前草稿可继续迭代结构与字段映射。</p>
+        <p>优化指令：${safePrompt}</p>
+      </section>
+    `.trim(),
+    reply: '已按这轮要求继续优化 HTML 草稿，你可以再细化希望调整的是哪一块。'
+  };
+}
+
+async function continueEditorHtmlOptimization(): Promise<void> {
+  if (!isEditorHtmlTemplate.value) {
+    message.warning('当前只有 HTML 模板支持继续 AI 优化。');
+    return;
+  }
+
+  syncRichTextContent();
+
+  if (!editorForm.value.htmlContent.trim()) {
+    message.warning('请先生成或补充 HTML 草稿，再继续 AI 优化。');
+    return;
+  }
+
+  const prompt = editorAiFollowupPrompt.value.trim();
+  if (!prompt) {
+    message.warning('请输入本轮想优化的内容。');
+    return;
+  }
+
+  editorAiConversation.value = [
+    ...editorAiConversation.value,
+    createAiConversationMessage('user', prompt)
+  ];
+  editorAiFollowupPrompt.value = '';
+  editorAiOptimizing.value = true;
+
+  await new Promise((resolve) => window.setTimeout(resolve, 480));
+
+  const { sectionHtml, reply } = buildOptimizationSection(prompt);
+  editorForm.value.htmlContent = insertHtmlBeforeClosingSection(editorForm.value.htmlContent, sectionHtml);
+  editorReviewHints.value = [
+    '核对新增区块是否符合当前模板信息层级。',
+    '继续检查新增内容使用的字段是否来自已绑定数据集。',
+    `已根据本轮指令补充优化：${prompt}`
+  ];
+  editorAiConversation.value = [
+    ...editorAiConversation.value,
+    createAiConversationMessage('assistant', reply)
+  ];
+  editorAiPromptCollapsed.value = true;
+  editorAiOptimizing.value = false;
+
+  if (editorCanvasMode.value !== 'raw') {
+    await nextTick();
+    syncRichTextEditor();
+  }
+
+  message.success('AI 已继续优化当前 HTML 草稿。');
 }
 
 function runEditorPreview(): void {
@@ -2146,12 +2595,10 @@ function confirmDelete(): void {
             <template #title="{ title, key, level, datasetCount, statusText }">
               <div class="asset-tree-node asset-tree-node--template">
                 <template v-if="String(key).startsWith('template|')">
-                  <!-- <span class="asset-tree-node__template-mark">TPL</span> -->
+                  <span class="asset-tree-node__template-mark">TPL</span>
                   <div class="asset-tree-node__template-copy">
                     <span class="asset-tree-node__label">{{ title }}</span>
-                    <small>{{ statusText }}</small>
                   </div>
-                  <span class="asset-tree-node__count" v-if="datasetCount !== undefined">{{ datasetCount }}</span>
                 </template>
                 <template v-else>
                   <span class="asset-tree-node__badge" :class="`asset-tree-node__badge--${level}`">
@@ -2174,17 +2621,10 @@ function confirmDelete(): void {
           </div>
 
           <div class="library-command__filters">
-            <a-input
-              v-model:value="filters.keyword"
-              allow-clear
-              placeholder="搜索名称、编码、业务域、数据集"
-            />
-            <a-select
-              v-model:value="filters.status"
-              allow-clear
-              placeholder="状态"
-              :options="statusOptions"
-            />
+            <a-select v-model:value="filters.templateType" allow-clear placeholder="模板类型" style="width: 150px;"
+              :options="templateTypeOptions"></a-select>
+            <a-select v-model:value="filters.status" allow-clear placeholder="状态" :options="statusOptions" />
+            <a-input v-model:value="filters.keyword" allow-clear placeholder="搜索名称、编码、业务域、数据集" />
             <a-button @click="resetFilters">重置</a-button>
           </div>
 
@@ -2345,7 +2785,7 @@ function confirmDelete(): void {
 
           <a-table class="template-list-table" :data-source="pagedLibraryProfiles" :pagination="false" row-key="id"
             size="middle">
-            <a-table-column key="templateName" title="模板名称" :width="260">
+            <a-table-column v-bind="getTableColumnProps('text')" key="templateName" title="模板名称" :width="260">
               <template #default="{ record }">
                 <div class="template-list-table__name">
                   <button type="button" class="template-list-table__link" @click="openTemplateDetail(record.id)">
@@ -2355,18 +2795,20 @@ function confirmDelete(): void {
                 </div>
               </template>
             </a-table-column>
-            <a-table-column key="assetCategoryLabel" title="分类" :width="220">
+            <a-table-column v-bind="getTableColumnProps('text')" key="assetCategoryLabel" title="分类" :width="220">
               <template #default="{ record }">
                 <span>{{ record.assetCategoryLabel }}</span>
               </template>
             </a-table-column>
-            <a-table-column key="templateType" title="模板类型" data-index="templateType" :width="120" />
-            <a-table-column key="sourceNames" title="数据集">
+            <a-table-column v-bind="getTableColumnProps('fixed')" key="templateType" title="模板类型" data-index="templateType" :width="120" />
+            <a-table-column v-bind="getTableColumnProps('text')" key="sourceNames" title="数据集">
               <template #default="{ record }">
-                <span>{{ record.datasetNames.join(' / ') || '待补齐数据集' }}</span>
+                <a-tooltip :title="record.datasetNames.join(' / ')">
+                  <span class="template-list-table__desc">{{ record.datasetNames.join(' / ') }}</span>
+                </a-tooltip>
               </template>
             </a-table-column>
-            <a-table-column key="referenceTaskCount" title="引用任务" :width="96">
+            <a-table-column v-bind="getTableColumnProps('number')" key="referenceTaskCount" title="引用任务" :width="96">
               <template #default="{ record }">
                 <a-button type="link" size="small" class="template-list-table__link-button"
                   @click="openReferenceTasks(record.id)">
@@ -2374,12 +2816,12 @@ function confirmDelete(): void {
                 </a-button>
               </template>
             </a-table-column>
-            <a-table-column key="status" title="状态" :width="100">
+            <a-table-column v-bind="getTableColumnProps('fixed')" key="status" title="状态" :width="100">
               <template #default="{ record }">
                 <StatusTag :value="getTemplateById(record.id)?.status ?? 0" type="template" />
               </template>
             </a-table-column>
-            <a-table-column key="templateDesc" title="模板说明" :width="260">
+            <a-table-column v-bind="getTableColumnProps('text')" key="templateDesc" title="模板说明" :width="260">
               <template #default="{ record }">
                 <a-tooltip :title="record.templateDesc">
                   <span class="template-list-table__desc">{{ record.templateDesc }}</span>
@@ -2427,9 +2869,18 @@ function confirmDelete(): void {
               <strong>{{ editorProgressTitle }}</strong>
               <span>{{ editorProgressDescription }}</span>
             </div>
-            <a-button v-if="isEditorCreateMode && editorTempSavedAt" size="small" @click="clearEditorTempDraft(true)">
-              清空暂存
-            </a-button>
+            <div class="toolbar-card__actions">
+              <a-button v-if="isEditorCreateMode && editorTempSavedAt" size="small" @click="clearEditorTempDraft(true)">
+                清空暂存
+              </a-button>
+              <a-button @click="closeEditor">取消</a-button>
+              <a-button v-if="isEditorCreateMode" @click="saveEditorTempDraft">暂存</a-button>
+              <a-button v-if="editorCanGoPrevious" @click="goToPreviousEditorStep">上一步</a-button>
+              <a-button v-if="editorCanGoNext" @click="goToNextEditorStep">下一步</a-button>
+              <a-button v-if="!isEditorCreateMode || !editorCanGoNext" type="primary" @click="saveEditor">
+                {{ isEditorCreateMode ? '保存到模板库' : '保存' }}
+              </a-button>
+            </div>
           </div>
           <!-- <a-steps :current="editorCurrentStepIndex" size="small">
             <a-step v-for="item in editorStepItems" :key="item.key" :title="item.title"
@@ -2437,8 +2888,7 @@ function confirmDelete(): void {
           </a-steps> -->
           <div class="editor-step-shortcuts">
             <button v-for="(item, index) in editorStepItems" :key="`${item.key}-shortcut`" type="button"
-              class="editor-step-shortcuts__item"
-              :class="{ 'is-active': editorActiveTab === item.key }"
+              class="editor-step-shortcuts__item" :class="{ 'is-active': editorActiveTab === item.key }"
               @click="handleEditorTabChange(item.key)">
               <span>{{ `0${index + 1}` }}</span>
               <strong>{{ item.title }}</strong>
@@ -2451,12 +2901,18 @@ function confirmDelete(): void {
             <div class="editor-base-layout">
               <section class="editor-asset-tree-panel">
                 <div class="editor-panel-head">
-                  <strong>分类目录</strong>
-                  <span>{{ datasets.length }} 个数据集</span>
+                  <strong>数据集目录</strong>
+                  <span>{{ enabledDatasetCount }} 个启用数据集 · 双击或拖入右侧</span>
                 </div>
                 <div class="asset-tree-card__toolbar">
                   <a-input v-model:value="editorCategoryKeyword" placeholder="搜索分类或数据集" allow-clear />
                   <a-button size="small" @click="clearEditorCategoryFilter">全部</a-button>
+                  <a-button type="primary" size="small" @click="openCreateDatasetModal()">
+                    <template #icon>
+                      <PlusOutlined />
+                    </template>
+                    新增数据集
+                  </a-button>
                 </div>
                 <div class="editor-asset-tree">
                   <template v-for="levelOne in filteredEditorCategoryTree" :key="levelOne.key">
@@ -2464,7 +2920,8 @@ function confirmDelete(): void {
                       <summary class="editor-asset-tree__summary editor-asset-tree__summary--level1">
                         <span class="asset-tree-node__badge asset-tree-node__badge--c1">C1</span>
                         <span class="editor-asset-tree__title">{{ levelOne.title }}</span>
-                        <span class="asset-tree-node__count" v-if="levelOne.datasetCount !== undefined">{{ levelOne.datasetCount }}</span>
+                        <span class="asset-tree-node__count" v-if="levelOne.datasetCount !== undefined">{{
+                          levelOne.datasetCount }}</span>
                       </summary>
                       <template v-for="levelTwo in levelOne.children ?? []" :key="levelTwo.key">
                         <template v-if="'level' in levelTwo">
@@ -2473,7 +2930,9 @@ function confirmDelete(): void {
                             <summary class="editor-asset-tree__summary editor-asset-tree__summary--level2">
                               <span class="asset-tree-node__badge asset-tree-node__badge--c2">C2</span>
                               <span class="editor-asset-tree__subtitle">{{ levelTwo.title }}</span>
-                              <span class="asset-tree-node__count" v-if="(levelTwo as EditorCategoryTreeNode).datasetCount !== undefined">{{ (levelTwo as EditorCategoryTreeNode).datasetCount }}</span>
+                              <span class="asset-tree-node__count"
+                                v-if="(levelTwo as EditorCategoryTreeNode).datasetCount !== undefined">{{ (levelTwo as
+                                  EditorCategoryTreeNode).datasetCount }}</span>
                             </summary>
                             <template v-for="levelThree in levelTwo.children ?? []" :key="levelThree.key">
                               <template v-if="'level' in levelThree">
@@ -2482,18 +2941,21 @@ function confirmDelete(): void {
                                   <summary class="editor-asset-tree__summary editor-asset-tree__summary--level3">
                                     <span class="asset-tree-node__badge asset-tree-node__badge--c3">C3</span>
                                     <span class="editor-asset-tree__leaf-title">{{ levelThree.title }}</span>
-                                    <span class="asset-tree-node__count" v-if="(levelThree as EditorCategoryTreeNode).datasetCount !== undefined">{{ (levelThree as EditorCategoryTreeNode).datasetCount }}</span>
+                                    <span class="asset-tree-node__count"
+                                      v-if="(levelThree as EditorCategoryTreeNode).datasetCount !== undefined">{{
+                                        (levelThree as EditorCategoryTreeNode).datasetCount }}</span>
                                   </summary>
                                   <div class="editor-asset-tree__leaf-group">
                                     <template v-for="leaf in levelThree.children ?? []" :key="leaf.key">
                                       <template v-if="'dataset' in leaf">
                                         <!-- 数据集节点 -->
-                                        <button type="button"
-                                          class="editor-asset-tree__dataset" draggable="true"
+                                        <button type="button" class="editor-asset-tree__dataset"
+                                          :draggable="leaf.dataset?.status === 1" :disabled="leaf.dataset?.status !== 1"
                                           @dragstart="($event) => handleDatasetDragStart($event, leaf.dataset!.id)"
                                           @dblclick="addDatasetToEditor(leaf.dataset!.id)">
                                           <strong>{{ leaf.dataset?.datasetName }}</strong>
-                                          <span>{{ leaf.dataset?.sourceName }} · 双击或拖入右侧</span>
+                                          <span>{{ leaf.dataset?.sourceName }} · {{ leaf.dataset?.status === 1 ? '可关联' :
+                                            '仅启用后可关联' }}</span>
                                         </button>
                                       </template>
                                     </template>
@@ -2503,12 +2965,14 @@ function confirmDelete(): void {
                               <template v-else-if="'dataset' in levelThree">
                                 <!-- 数据集节点（直接在 C2 下） -->
                                 <div class="editor-asset-tree__leaf-group">
-                                  <button type="button"
-                                    class="editor-asset-tree__dataset" draggable="true"
+                                  <button type="button" class="editor-asset-tree__dataset"
+                                    :draggable="levelThree.dataset?.status === 1"
+                                    :disabled="levelThree.dataset?.status !== 1"
                                     @dragstart="($event) => handleDatasetDragStart($event, levelThree.dataset!.id)"
                                     @dblclick="addDatasetToEditor(levelThree.dataset!.id)">
                                     <strong>{{ levelThree.dataset?.datasetName }}</strong>
-                                    <span>{{ levelThree.dataset?.sourceName }} · 双击或拖入右侧</span>
+                                    <span>{{ levelThree.dataset?.sourceName }} · {{ levelThree.dataset?.status === 1 ?
+                                      '双击或拖入右侧' : '仅启用后可关联' }}</span>
                                   </button>
                                 </div>
                               </template>
@@ -2518,12 +2982,13 @@ function confirmDelete(): void {
                         <template v-else-if="'dataset' in levelTwo">
                           <!-- 数据集节点（直接在 C1 下） -->
                           <div class="editor-asset-tree__leaf-group">
-                            <button type="button"
-                              class="editor-asset-tree__dataset" draggable="true"
+                            <button type="button" class="editor-asset-tree__dataset"
+                              :draggable="levelTwo.dataset?.status === 1" :disabled="levelTwo.dataset?.status !== 1"
                               @dragstart="($event) => handleDatasetDragStart($event, levelTwo.dataset!.id)"
                               @dblclick="addDatasetToEditor(levelTwo.dataset!.id)">
                               <strong>{{ levelTwo.dataset?.datasetName }}</strong>
-                              <span>{{ levelTwo.dataset?.sourceName }} · 双击或拖入右侧</span>
+                              <span>{{ levelTwo.dataset?.sourceName }} · {{ levelTwo.dataset?.status === 1 ? '双击或拖入右侧' :
+                                '仅启用后可关联' }}</span>
                             </button>
                           </div>
                         </template>
@@ -2546,30 +3011,20 @@ function confirmDelete(): void {
                       @change="handleEditorTemplateTypeSelect" />
                   </a-form-item>
                   <a-form-item v-if="isEditorMessageTemplate" label="附件配置" required>
-                    <a-radio-group 
-                      v-model:value="editorForm.hasAttachment" :options="attachmentOptions"
+                    <a-radio-group v-model:value="editorForm.hasAttachment" :options="attachmentOptions"
                       placeholder="请选择是否有附件" />
                   </a-form-item>
                   <a-form-item label="所属分类" required>
-                    <a-tree-select
-                      :value="getAssetCategoryKey(editorForm.assetCategory)"
-                      :tree-data="editorAssetCategoryTreeData"
-                      tree-default-expand-all
-                      allow-clear
-                      placeholder="请选择模板所属分类"
-                      @change="handleEditorAssetCategorySelect" />
+                    <a-tree-select :value="getAssetCategoryKey(editorForm.assetCategory)"
+                      :tree-data="editorAssetCategoryTreeData" tree-default-expand-all allow-clear
+                      placeholder="请选择模板所属分类" @change="handleEditorAssetCategorySelect" />
                   </a-form-item>
                 </div>
 
                 <section class="editor-dataset-dropzone" @dragover.prevent @drop="handleDatasetDrop">
                   <a-form-item label="模板说明" class="template-editor-grid__full">
-                    <a-textarea
-                      v-model:value="editorForm.templateDesc"
-                      :rows="3"
-                      show-count
-                      :maxlength="200"
-                      placeholder="请输入模板用途、适用场景和主要展示内容"
-                    />
+                    <a-textarea v-model:value="editorForm.templateDesc" :rows="3" show-count :maxlength="200"
+                      placeholder="请输入模板用途、适用场景和主要展示内容" />
                   </a-form-item>
                   <div class="editor-panel-head">
                     <strong>模板数据集</strong>
@@ -2592,7 +3047,7 @@ function confirmDelete(): void {
                       <article class="editor-dataset-card">
                         <div>
                           <strong>{{ item.datasetName }}</strong>
-                          <small>{{ item.sourceName }} · {{ item.queryMode }}</small>
+                          <small>{{ item.sourceName }}</small>
                         </div>
                         <div class="editor-dataset-card__actions">
                           <StatusTag :value="item.status" type="dataset" />
@@ -2616,42 +3071,92 @@ function confirmDelete(): void {
             <section class="editor-workbench__sidebar">
               <div class="editor-panel-head">
                 <strong>模板生成工具</strong>
-                <a-radio-group v-model:value="editorSidebarMode" size="small">
-                  <a-radio-button value="ai">图片生成</a-radio-button>
-                  <a-radio-button value="binding">数据绑定</a-radio-button>
-                </a-radio-group>
+                <br>
               </div>
 
-              <div v-show="editorSidebarMode === 'ai'" class="editor-sidebar-panel">
-                <div class="editor-upload-card">
-                  <input ref="editorAiUploadRef" type="file" accept="image/*" class="editor-upload-card__input"
-                    @change="handleEditorAiUploadChange" />
-                  <div class="editor-upload-card__preview">
-                    <img v-if="aiAssistImagePreviewUrl" :src="aiAssistImagePreviewUrl" alt="设计图预览" />
-                    <div v-else class="editor-upload-card__placeholder">
-                      <PictureOutlined />
-                      <span>上传设计图，辅助 AI 生成 HTML</span>
+              <a-radio-group v-model:value="editorSidebarMode" size="small">
+                <a-radio-button value="ai">图片生成</a-radio-button>
+                <a-radio-button value="binding">数据绑定</a-radio-button>
+              </a-radio-group>
+              <div v-show="editorSidebarMode === 'ai'" class="editor-sidebar-panel editor-sidebar-panel--ai">
+                <div v-if="editorAiDraftReady" class="editor-ai-brief">
+                  <div class="editor-ai-brief__head">
+                    <div>
+                      <strong>参考信息摘要</strong>
+                      <span>生成 HTML 后自动收起，可随时展开修改</span>
+                    </div>
+                    <a-button type="link" size="small" @click="editorAiPromptCollapsed = !editorAiPromptCollapsed">
+                      {{ editorAiPromptCollapsed ? '展开修改' : '收起摘要' }}
+                    </a-button>
+                  </div>
+                  <div class="editor-ai-brief__body">
+                    <div class="editor-ai-brief__thumb">
+                      <img v-if="aiAssistImagePreviewUrl" :src="aiAssistImagePreviewUrl" alt="设计图预览" />
+                      <div v-else class="editor-ai-brief__thumb-placeholder">
+                        <PictureOutlined />
+                        <span>未上传附件</span>
+                      </div>
+                    </div>
+                    <div class="editor-ai-brief__meta">
+                      <strong>{{ aiAssistImageName || '页面参考附件' }}</strong>
+                      <p>{{ aiAssistForm.promptText || '尚未填写页面描述。' }}</p>
                     </div>
                   </div>
-                  <div class="editor-upload-card__actions">
-                    <a-button type="primary" block @click="triggerEditorAiUpload">上传图片</a-button>
-                    <a-button v-if="aiAssistImagePreviewUrl" block @click="clearEditorAiUpload">清空图片</a-button>
-                  </div>
-                  <small>{{ aiAssistImageName || '支持 png、jpg、jpeg、webp' }}</small>
                 </div>
 
-                <a-form layout="vertical">
-                  <!-- <a-form-item label="设计图地址">
-                    <a-input v-model:value="aiAssistForm.designImageUrl" placeholder="可选：填写设计图地址或备注" />
-                  </a-form-item> -->
-                  <a-form-item label="页面描述">
-                    <a-textarea v-model:value="aiAssistForm.promptText" :rows="5" />
-                  </a-form-item>
-                  <!-- <a-form-item label="生成轮次">
-                    <a-input-number v-model:value="aiAssistForm.maxRound" :min="1" :max="10" style="width: 100%" />
-                  </a-form-item> -->
-                </a-form>
-                <a-button type="primary" block @click="generateEditorHtmlDraft">AI 生成 HTML 草稿</a-button>
+                <div v-show="!editorAiPromptCollapsed || !editorAiDraftReady" class="editor-ai-source">
+                  <div class="editor-upload-card">
+                    <input ref="editorAiUploadRef" type="file" accept="image/*" class="editor-upload-card__input"
+                      @change="handleEditorAiUploadChange" />
+                    <div class="editor-upload-card__preview">
+                      <img v-if="aiAssistImagePreviewUrl" :src="aiAssistImagePreviewUrl" alt="设计图预览" />
+                      <div v-else class="editor-upload-card__placeholder">
+                        <span>上传设计文件，辅助 AI 生成 HTML</span>
+                      </div>
+                    </div>
+                    <div class="editor-upload-card__actions">
+                      <a-button type="primary" block @click="triggerEditorAiUpload">上传附件</a-button>
+                      <a-button v-if="aiAssistImagePreviewUrl" block @click="clearEditorAiUpload">清空附件</a-button>
+                    </div>
+                    <small>{{ aiAssistImageName || '支持 .fig、图片、html' }}</small>
+                  </div>
+
+                  <a-form layout="vertical">
+                    <a-form-item label="页面描述">
+                      <a-textarea v-model:value="aiAssistForm.promptText" :rows="5" />
+                    </a-form-item>
+                  </a-form>
+                  <a-button type="primary" block @click="generateEditorHtmlDraft">生成 HTML 草稿</a-button>
+                </div>
+
+                <div v-if="editorAiDraftReady" class="editor-ai-chat">
+                  <div class="editor-ai-chat__head">
+                    <div>
+                      <strong>AI 持续优化</strong>
+                      <span>继续描述你想调整的布局、模块、字段承载或交互区</span>
+                    </div>
+                  </div>
+                  <div class="editor-ai-chat__messages">
+                    <article v-for="item in editorAiConversation" :key="item.id" class="editor-ai-message"
+                      :class="`editor-ai-message--${item.role}`">
+                      <div class="editor-ai-message__meta">
+                        <strong>{{ item.role === 'assistant' ? 'AI 助手' : '你' }}</strong>
+                        <span>{{ item.createdAt }}</span>
+                      </div>
+                      <p>{{ item.content }}</p>
+                    </article>
+                  </div>
+                  <div class="editor-ai-chat__composer">
+                    <a-textarea v-model:value="editorAiFollowupPrompt" :rows="4"
+                      placeholder="例如：把异常明细改成更紧凑的表格区，并把处置建议放到右侧操作区" />
+                    <div class="editor-ai-chat__actions">
+                      <a-button @click="editorAiPromptCollapsed = false">修改参考信息</a-button>
+                      <a-button type="primary" :loading="editorAiOptimizing" @click="continueEditorHtmlOptimization">
+                        继续优化 HTML
+                      </a-button>
+                    </div>
+                  </div>
+                </div>
 
                 <div v-if="editorReviewHints.length" class="editor-review-hints">
                   <strong>AI 审查提示</strong>
@@ -2663,32 +3168,83 @@ function confirmDelete(): void {
 
               <div v-show="editorSidebarMode === 'binding'" class="editor-sidebar-panel">
                 <div class="editor-binding-panel editor-binding-panel--stacked">
-                  <div class="editor-panel-head">
-                    <strong>基础信息字段</strong>
-                    <CodeOutlined />
-                  </div>
-                  <div class="editor-field-list editor-field-list--compact">
-                    <button v-for="field in editorBaseFieldOptions" :key="field.key" type="button"
-                      class="editor-field-chip" @click="bindEditorField(field.key)">
-                      <strong>{{ field.title }}</strong>
-                      <span>{{ field.key }} · {{ field.datasetName }}</span>
-                    </button>
-                  </div>
-                </div>
 
-                <div class="editor-binding-panel editor-binding-panel--stacked">
-                  <div class="editor-panel-head">
-                    <strong>数据源字段</strong>
-                    <DatabaseOutlined />
-                  </div>
-                  <div class="editor-field-list editor-field-list--compact">
-                    <button v-for="field in editorDatasetFieldOptions" :key="field.key" type="button"
-                      class="editor-field-chip" @click="bindEditorField(field.key)">
-                      <strong>{{ field.title }}</strong>
-                      <span>{{ field.key }} · {{ field.datasetName }}</span>
-                    </button>
-                    <a-empty v-if="!editorDatasetFieldOptions.length" description="请先在上一步选择数据集" />
-                  </div>
+
+                  <!-- Tabs -->
+                  <a-tabs v-model:activeKey="editorFieldTab" size="small" class="editor-field-tabs">
+                    <a-tab-pane key="system" tab="系统字段">
+                      <div class="editor-field-tree editor-field-tree--no-top-group">
+                        <template v-if="editorFieldTree[0]?.children">
+                          <template v-for="child in editorFieldTree[0].children" :key="child.key">
+                            <template v-if="child.type === 'group'">
+                              <div class="editor-tree-node editor-tree-node--subgroup">
+                                <div class="editor-tree-node-header editor-tree-node-header--subgroup"
+                                  @click="toggleFieldTreeNode(child.key)">
+                                  <span class="editor-tree-node-icon"
+                                    :class="{ 'editor-tree-node-icon--expanded': editorFieldTreeExpandedKeys.includes(child.key) }">
+                                    <UnorderedListOutlined />
+                                  </span>
+                                  <span class="editor-tree-node-title">{{ child.title }}</span>
+                                  <span class="editor-tree-node-count" v-if="child.children">{{ child.children.length
+                                  }}</span>
+                                </div>
+                                <div class="editor-tree-node-children"
+                                  v-show="editorFieldTreeExpandedKeys.includes(child.key)">
+                                  <template v-for="fieldNode in child.children" :key="fieldNode.key">
+                                    <button v-if="fieldNode.type === 'field' && fieldNode.field" type="button"
+                                      class="editor-field-chip" @click="bindEditorField(fieldNode.field.key)">
+                                      <strong>{{ fieldNode.field.title }}</strong>
+                                      <span>{{ fieldNode.field.key }} · {{ fieldNode.field.datasetName }}</span>
+                                    </button>
+                                  </template>
+                                </div>
+                              </div>
+                            </template>
+                            <template v-else-if="child.type === 'field' && child.field">
+                              <button type="button" class="editor-field-chip" @click="bindEditorField(child.field.key)">
+                                <strong>{{ child.field.title }}</strong>
+                                <span>{{ child.field.key }} · {{ child.field.datasetName }}</span>
+                              </button>
+                            </template>
+                          </template>
+                        </template>
+                      </div>
+                    </a-tab-pane>
+
+                    <a-tab-pane key="dataset" tab="数据集字段">
+                      <div class="editor-field-tree editor-field-tree--no-top-group">
+                        <template v-if="editorFieldTree[1]?.children">
+                          <template v-for="child in editorFieldTree[1].children" :key="child.key">
+                            <template v-if="child.type === 'group'">
+                              <div class="editor-tree-node editor-tree-node--subgroup">
+                                <div class="editor-tree-node-header editor-tree-node-header--subgroup"
+                                  @click="toggleFieldTreeNode(child.key)">
+                                  <span class="editor-tree-node-icon"
+                                    :class="{ 'editor-tree-node-icon--expanded': editorFieldTreeExpandedKeys.includes(child.key) }">
+                                    <UnorderedListOutlined />
+                                  </span>
+                                  <span class="editor-tree-node-title">{{ child.title }}</span>
+                                  <span class="editor-tree-node-count" v-if="child.children">{{ child.children.length
+                                  }}</span>
+                                </div>
+                                <div class="editor-tree-node-children"
+                                  v-show="editorFieldTreeExpandedKeys.includes(child.key)">
+                                  <template v-for="fieldNode in child.children" :key="fieldNode.key">
+                                    <button v-if="fieldNode.type === 'field' && fieldNode.field" type="button"
+                                      class="editor-field-chip" @click="bindEditorField(fieldNode.field.key)">
+                                      <strong>{{ fieldNode.field.title }}</strong>
+                                      <span>{{ fieldNode.field.key }} · {{ fieldNode.field.datasetName }}</span>
+                                    </button>
+                                  </template>
+                                </div>
+                              </div>
+                            </template>
+                          </template>
+                        </template>
+                        <a-empty v-if="!editorFieldTree[1]?.children?.length" description="请先在上一步选择数据集" />
+                      </div>
+                    </a-tab-pane>
+                  </a-tabs>
                 </div>
               </div>
             </section>
@@ -2717,15 +3273,7 @@ function confirmDelete(): void {
                   <strong>原始 HTML 代码</strong>
                   <span>适合直接粘贴、批量调整和快速替换</span>
                 </div>
-                <a-textarea v-model:value="editorForm.htmlContent" :rows="22" placeholder="在这里直接编辑 HTML 源码" />
-                <div class="html-source-actions">
-                  <a-button @click="applyHtmlSourceToEditor">
-                    <template #icon>
-                      <CodeOutlined />
-                    </template>
-                    同步到可视化预览
-                  </a-button>
-                </div>
+                <a-textarea v-model:value="editorForm.htmlContent" :rows="28" placeholder="在这里直接编辑 HTML 源码" />
               </div>
 
               <div v-show="editorCanvasMode !== 'raw'" class="editor-visual-panel">
@@ -2921,22 +3469,37 @@ function confirmDelete(): void {
             <a-alert v-if="editorImageSnapshotReady" type="success" show-icon message="图片已生成，编辑器配置会记录本次图片输出能力。" />
           </div>
         </section>
-
-        <div class="template-editor-actions">
-          <div v-if="editorActionHint" class="template-editor-actions__meta">
-            <span>{{ editorActionHint }}</span>
-          </div>
-          <div class="template-editor-actions__buttons">
-            <a-button @click="closeEditor">取消</a-button>
-            <a-button v-if="isEditorCreateMode" @click="saveEditorTempDraft">暂存</a-button>
-            <a-button v-if="editorCanGoPrevious" @click="goToPreviousEditorStep">上一步</a-button>
-            <a-button v-if="editorCanGoNext" @click="goToNextEditorStep">下一步</a-button>
-            <a-button v-if="!isEditorCreateMode || !editorCanGoNext" type="primary" @click="saveEditor">
-              {{ isEditorCreateMode ? '保存到模板库' : '保存' }}
-            </a-button>
-          </div>
-        </div>
       </div>
+    </a-modal>
+
+    <!-- 新增数据集弹窗 -->
+    <a-modal v-model:open="createDatasetModalVisible" title="新增数据集" :width="600" ok-text="确认" cancel-text="取消"
+      @ok="saveCreateDataset" @cancel="closeCreateDatasetModal">
+      <a-form layout="vertical">
+        <a-form-item label="数据集名称" required>
+          <a-input v-model:value="createDatasetForm.datasetName" placeholder="请输入数据集名称" />
+        </a-form-item>
+        <a-form-item label="分类目录" required>
+          <a-tree-select v-model:value="createDatasetForm.assetCategoryKey" :tree-data="editorAssetCategoryTreeData"
+            placeholder="请选择分类（C3级别）" tree-default-expand-all allow-clear style="width: 100%" />
+        </a-form-item>
+        <a-form-item label="数据源" required>
+          <a-select v-model:value="createDatasetForm.sourceId" placeholder="请选择数据源" style="width: 100%">
+            <a-select-option v-for="source in dataSources" :key="source.id" :value="source.id">
+              {{ source.sourceName }} ({{ source.sourceType }})
+            </a-select-option>
+          </a-select>
+        </a-form-item>
+        <a-form-item label="查询定义">
+          <a-textarea v-model:value="createDatasetForm.queryDefinition" placeholder="请输入查询定义（如 SQL 查询语句）" :rows="4" />
+        </a-form-item>
+        <a-form-item label="状态">
+          <a-radio-group v-model:value="createDatasetForm.status">
+            <a-radio :value="0">草稿</a-radio>
+            <a-radio :value="1">启用</a-radio>
+          </a-radio-group>
+        </a-form-item>
+      </a-form>
     </a-modal>
   </div>
 </template>
@@ -3178,33 +3741,29 @@ function confirmDelete(): void {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 28px;
-  height: 28px;
-  padding: 0 6px;
-  border-radius: 8px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 0px;
+  border-radius: 5px;
   color: #fff;
   font-size: 11px;
-  font-weight: 700;
   letter-spacing: 0.02em;
   box-shadow: 0 4px 10px rgba(31, 42, 68, 0.1);
 }
 
 .asset-tree-node__badge--c1 {
-  background: linear-gradient(180deg, #2f3440 0%, #222733 100%);
-  font-size: 12px;
-  font-weight: 800;
+  background: linear-gradient(180deg, #2f3440 0%, #2f3440 100%);
+  font-size: 16px;
 }
 
 .asset-tree-node__badge--c2 {
-  background: linear-gradient(180deg, #4c5466 0%, #3f4657 100%);
-  font-size: 11px;
-  font-weight: 700;
+  background: linear-gradient(180deg, #727272 0%, #727272 100%);
+  font-size: 16px;
 }
 
 .asset-tree-node__badge--c3 {
-  background: linear-gradient(180deg, #6a7288 0%, #5b6479 100%);
-  font-size: 10px;
-  font-weight: 600;
+  background: linear-gradient(180deg, #c2c4c3 0%, #c2c4c3 100%);
+  font-size: 16px;
 }
 
 .asset-tree-node__label {
@@ -3231,14 +3790,13 @@ function confirmDelete(): void {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 28px;
-  height: 28px;
-  padding: 0 6px;
-  border-radius: 8px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 0px;
+  border-radius: 5px;
   background: linear-gradient(180deg, #e9905e 0%, #bf5b2a 100%);
   color: #fff;
   font-size: 10px;
-  font-weight: 800;
   letter-spacing: 0.04em;
 }
 
@@ -3714,7 +4272,6 @@ function confirmDelete(): void {
 
 .editor-asset-tree-panel,
 .editor-dataset-dropzone {
-  padding: 12px;
   border: 1px solid var(--tpl-line);
   border-radius: 8px;
   background: #fbfdff;
@@ -3731,7 +4288,7 @@ function confirmDelete(): void {
   gap: 10px;
   flex: 1;
   min-height: 520px;
-  max-height: 620px;
+  max-height: 610px;
   overflow: auto;
 }
 
@@ -3828,7 +4385,7 @@ function confirmDelete(): void {
 }
 
 .editor-dataset-dropzone {
-  min-height: 520px;
+  min-height: 510px;
 }
 
 .editor-dataset-field-popover {
@@ -4050,7 +4607,7 @@ function confirmDelete(): void {
 .editor-visual-panel,
 .editor-upload-card,
 .editor-message-panel {
-  padding: 12px;
+  padding: 8px;
   border: 1px solid var(--tpl-line);
   border-radius: 8px;
   background: #fbfdff;
@@ -4115,6 +4672,202 @@ function confirmDelete(): void {
   font-size: 12px;
 }
 
+.editor-sidebar-panel--ai,
+.editor-ai-source,
+.editor-ai-chat,
+.editor-ai-chat__composer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.editor-sidebar-panel--ai {
+  padding: 12px;
+  border: 1px solid rgba(23, 107, 248, 0.14);
+  border-radius: 12px;
+  background:
+    linear-gradient(180deg, rgba(248, 251, 255, 0.98), rgba(255, 250, 244, 0.92)),
+    #fff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.88),
+    0 10px 24px rgba(20, 36, 62, 0.04);
+}
+
+.editor-ai-brief {
+  padding: 14px;
+  border: 1px solid rgba(23, 107, 248, 0.16);
+  border-radius: 12px;
+  background:
+    linear-gradient(135deg, rgba(245, 249, 255, 0.96), rgba(255, 248, 240, 0.9)),
+    #fff;
+  box-shadow: 0 8px 20px rgba(20, 36, 62, 0.05);
+}
+
+.editor-ai-brief__head,
+.editor-ai-chat__head,
+.editor-ai-message__meta,
+.editor-ai-chat__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.editor-ai-brief__head span,
+.editor-ai-chat__head span,
+.editor-ai-message__meta span {
+  color: #74839a;
+  font-size: 12px;
+}
+
+.editor-ai-brief__head strong,
+.editor-ai-chat__head strong {
+  color: var(--tpl-ink);
+  font-size: 14px;
+}
+
+.editor-ai-brief__body {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.editor-ai-brief__thumb {
+  overflow: hidden;
+  border: 1px dashed rgba(23, 100, 255, 0.24);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.editor-ai-brief__thumb img {
+  display: block;
+  width: 100%;
+  height: 92px;
+  object-fit: cover;
+}
+
+.editor-ai-brief__thumb-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  height: 92px;
+  color: #74839a;
+}
+
+.editor-ai-brief__thumb-placeholder :deep(.anticon) {
+  color: #176bf8;
+  font-size: 20px;
+}
+
+.editor-ai-brief__meta {
+  min-width: 0;
+}
+
+.editor-ai-brief__meta strong {
+  color: var(--tpl-ink);
+  font-size: 13px;
+}
+
+.editor-ai-brief__meta p,
+.editor-ai-message p {
+  margin: 6px 0 0;
+  color: var(--tpl-ink-soft);
+  line-height: 1.6;
+}
+
+.editor-ai-brief__meta p {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.editor-ai-chat {
+  padding: 14px;
+  border: 1px solid rgba(19, 36, 61, 0.08);
+  border-radius: 14px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(247, 250, 255, 0.92)),
+    #fff;
+  box-shadow:
+    0 12px 24px rgba(20, 36, 62, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.editor-ai-chat__head {
+  padding: 0 2px 8px;
+  border-bottom: 1px solid rgba(23, 107, 248, 0.12);
+}
+
+.editor-ai-chat__messages {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 360px;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid rgba(216, 226, 238, 0.86);
+  border-radius: 12px;
+  background:
+    linear-gradient(180deg, rgba(244, 248, 255, 0.9), rgba(255, 252, 247, 0.82)),
+    #f9fbff;
+}
+
+.editor-ai-message {
+  padding: 12px;
+  border-radius: 12px;
+  max-width: 92%;
+  box-shadow: 0 8px 18px rgba(20, 36, 62, 0.05);
+}
+
+.editor-ai-message--assistant {
+  align-self: flex-start;
+  background: linear-gradient(135deg, #f5f9ff, #f8fbff);
+  border: 1px solid rgba(23, 107, 248, 0.14);
+}
+
+.editor-ai-message--user {
+  align-self: flex-end;
+  background: linear-gradient(135deg, #fff9f3, #fff);
+  border: 1px solid rgba(191, 91, 42, 0.14);
+}
+
+.editor-ai-message__meta strong {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.editor-ai-message--assistant .editor-ai-message__meta strong {
+  background: rgba(23, 107, 248, 0.1);
+  color: #176bf8;
+}
+
+.editor-ai-message--user .editor-ai-message__meta strong {
+  background: rgba(191, 91, 42, 0.1);
+  color: #bf5b2a;
+}
+
+.editor-ai-chat__composer {
+  padding: 12px;
+  border: 1px solid rgba(216, 226, 238, 0.9);
+  border-radius: 12px;
+  background: #fcfdff;
+}
+
+.editor-ai-chat__actions {
+  justify-content: flex-end;
+  padding-top: 4px;
+}
+
 .editor-review-hints {
   margin-top: 12px;
   padding: 12px;
@@ -4143,6 +4896,88 @@ function confirmDelete(): void {
   overflow: auto;
 }
 
+.editor-field-tree {
+  max-height: 560px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.editor-tree-node {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.editor-tree-node-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.editor-tree-node-header:hover {
+  background: rgba(23, 107, 248, 0.06);
+}
+
+.editor-tree-node-header--subgroup {
+  padding-left: 24px;
+  background: rgba(116, 131, 154, 0.04);
+}
+
+.editor-tree-node-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  transition: transform 0.2s ease;
+  color: #74839a;
+  font-size: 14px;
+}
+
+.editor-tree-node-icon--expanded {
+  transform: rotate(90deg);
+}
+
+.editor-tree-node-title {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--tpl-ink);
+}
+
+.editor-tree-node-count {
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: rgba(116, 131, 154, 0.12);
+  color: #74839a;
+  font-size: 11px;
+}
+
+.editor-tree-node-children {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: 12px;
+}
+
+.editor-tree-node--subgroup .editor-tree-node-children {
+  padding-left: 24px;
+}
+
+.editor-field-tabs {
+  margin-top: 8px;
+}
+
+.editor-field-tabs .ant-tabs-content {
+  padding-top: 12px;
+}
+
 .html-source-actions {
   display: flex;
   justify-content: flex-end;
@@ -4169,6 +5004,13 @@ function confirmDelete(): void {
   color: #74839a;
   font-size: 12px;
 }
+
+.toolbar-card__actions {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
 
 .editor-canvas-frame.is-mobile .rich-template-editor--workbench {
   max-width: 390px;
@@ -4308,7 +5150,6 @@ function confirmDelete(): void {
 :global(.template-editor-modal-wrap .ant-modal-body) {
   flex: 1;
   overflow: auto;
-  padding-bottom: 24px;
 }
 
 .template-editor-actions {
@@ -4607,6 +5448,15 @@ function confirmDelete(): void {
 
   .workspace-banner__actions {
     grid-template-columns: 1fr;
+  }
+
+  .editor-ai-brief__body {
+    grid-template-columns: 1fr;
+  }
+
+  .editor-ai-chat__actions {
+    flex-direction: column;
+    align-items: stretch;
   }
 }
 </style>

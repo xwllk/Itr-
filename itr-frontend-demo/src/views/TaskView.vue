@@ -7,13 +7,14 @@ import { useRoute, useRouter } from 'vue-router';
 import StatusTag from '@/components/StatusTag.vue';
 import { channels, dataSourceFieldCatalog, datasets, tasks, templates } from '@/mock/data';
 import type { ChannelItem, SourceFieldOption, TaskEventRule, TaskItem, TaskTriggerType, TemplateItem } from '@/types';
+import { getTableColumnProps } from '@/utils/table';
 
 type TaskStatusFilter = 'all' | 'attention' | TaskItem['status'];
 type TaskTypeFilter = 'all' | TaskItem['taskType'];
 type TimeFilter = 'all' | 'today' | 'week';
 type TriggerType = TaskTriggerType;
 type DrawerMode = 'create' | 'edit' | 'copy';
-type TaskStepKey = 'base' | 'binding' | 'rule';
+type TaskStepKey = 'base' | 'template' | 'push' | 'schedule';
 
 interface TaskAuditLog {
   id: number;
@@ -32,6 +33,7 @@ interface TaskFormState {
   creator: string;
   remark: string;
   templateIds: number[];
+  templateDatasetIds: number[];
   effectiveTime: string;
   slaLevel: string;
   channelIds: number[];
@@ -62,6 +64,7 @@ const templateFilterName = ref('');
 const drawerOpen = ref(false);
 const drawerMode = ref<DrawerMode>('create');
 const drawerActiveStep = ref<TaskStepKey>('base');
+const templateTreeKeyword = ref('');
 const testingIds = ref<number[]>([]);
 const selectedTaskIds = ref<number[]>([]);
 const testModalOpen = ref(false);
@@ -112,6 +115,7 @@ const formState = reactive<TaskFormState>({
   creator: '',
   remark: '',
   templateIds: [templates[0].id],
+  templateDatasetIds: templates[0].datasetIds ? [...templates[0].datasetIds] : [],
   effectiveTime: '2026-04-25 09:00',
   slaLevel: 'P3',
   channelIds: [channels[0].id],
@@ -126,7 +130,7 @@ const formState = reactive<TaskFormState>({
   receiversText: '业务负责人,数据运营组'
 });
 
-const taskStepOrder: TaskStepKey[] = ['base', 'binding', 'rule'];
+const taskStepOrder: TaskStepKey[] = ['base', 'template', 'push', 'schedule'];
 const taskStepItems = [
   {
     key: 'base',
@@ -134,14 +138,19 @@ const taskStepItems = [
     description: '任务名称、类型、生效时间和备注'
   },
   {
-    key: 'binding',
-    title: '模板与对象',
-    description: '模板、渠道和接收对象配置'
+    key: 'template',
+    title: '模板选择',
+    description: '内容模板与模板数据集'
   },
   {
-    key: 'rule',
-    title: '触发与调度',
-    description: '定时、事件、API 与重试策略'
+    key: 'push',
+    title: '推送配置',
+    description: '渠道、自定义对象与导入对象'
+  },
+  {
+    key: 'schedule',
+    title: '调度配置',
+    description: '触发方式、节假日与重试策略'
   }
 ] as const;
 
@@ -169,8 +178,10 @@ const slaOptions = [
   { label: 'P3 8小时响应', value: 'P3' }
 ];
 
+const enabledTaskTemplates = computed(() => templates.filter((item) => item.status === 1));
+
 const templateOptions = computed(() =>
-  templates.map((item) => ({
+  enabledTaskTemplates.value.map((item) => ({
     label: `${item.templateName}${item.status === 1 ? '' : '（未启用）'}`,
     value: item.id
   }))
@@ -206,7 +217,7 @@ function buildTemplateTreeNodes(): TemplateTreeNode[] {
 
   const levelOneMap = new Map<string, LevelOneBranch>();
 
-  templates.forEach((template) => {
+  enabledTaskTemplates.value.forEach((template) => {
     const assetPath = template.assetCategory;
     if (!assetPath) {
       return;
@@ -284,6 +295,47 @@ function buildTemplateTreeNodes(): TemplateTreeNode[] {
 
 const templateTreeNodes = computed(() => buildTemplateTreeNodes());
 
+function filterTemplateTreeNodes(nodes: TemplateTreeNode[], searchText: string): TemplateTreeNode[] {
+  const normalized = searchText.trim().toLowerCase();
+
+  if (!normalized) {
+    return nodes;
+  }
+
+  return nodes.reduce<TemplateTreeNode[]>((result, node) => {
+    const children = filterTemplateTreeNodes(node.children ?? [], normalized);
+    const matched =
+      node.title.toLowerCase().includes(normalized) ||
+      node.template?.templateName.toLowerCase().includes(normalized) ||
+      node.template?.templateCode.toLowerCase().includes(normalized);
+
+    if (matched || children.length > 0) {
+      result.push({
+        ...node,
+        children
+      });
+    }
+
+    return result;
+  }, []);
+}
+
+const filteredTemplateTreeNodes = computed(() => filterTemplateTreeNodes(templateTreeNodes.value, templateTreeKeyword.value));
+
+function countTemplateLeafNodes(nodes?: TemplateTreeNode[]): number {
+  if (!nodes?.length) {
+    return 0;
+  }
+
+  return nodes.reduce((total, node) => {
+    if (node.template) {
+      return total + 1;
+    }
+
+    return total + countTemplateLeafNodes(node.children);
+  }, 0);
+}
+
 const channelOptions = computed(() =>
   channels.map((item) => ({
     label: `${item.channelName}${item.channelStatus === 1 ? '' : '（不可用）'}`,
@@ -309,14 +361,27 @@ const formTemplates = computed(() =>
     .map((templateId) => templates.find((item) => item.id === templateId))
     .filter(Boolean) as TemplateItem[]
 );
-const primaryFormTemplate = computed(() => formTemplates.value[0] ?? templates[0]);
+const primaryFormTemplate = computed(() => formTemplates.value[0] ?? null);
 
-const formTemplateDatasets = computed(() =>
-  formTemplates.value.flatMap((template) =>
-    template.datasetIds
-      .map((datasetId) => datasets.find((item) => item.id === datasetId))
-      .filter(Boolean)
-  )
+const availableTemplateDatasets = computed(() => {
+  const datasetMap = new Map<number, (typeof datasets)[number]>();
+
+  formTemplates.value.forEach((template) => {
+    template.datasetIds.forEach((datasetId) => {
+      const matched = datasets.find((item) => item.id === datasetId);
+      if (matched?.status === 1) {
+        datasetMap.set(matched.id, matched);
+      }
+    });
+  });
+
+  return Array.from(datasetMap.values());
+});
+
+const selectedTemplateDatasets = computed(() =>
+  formState.templateDatasetIds
+    .map((datasetId) => availableTemplateDatasets.value.find((item) => item.id === datasetId))
+    .filter(Boolean)
 );
 
 const eventFieldOptions = computed(() => {
@@ -327,7 +392,7 @@ const eventFieldOptions = computed(() => {
     field: SourceFieldOption;
   }> = [];
 
-  formTemplateDatasets.value.forEach((dataset) => {
+  selectedTemplateDatasets.value.forEach((dataset) => {
     if (!dataset) {
       return;
     }
@@ -561,13 +626,22 @@ function validateTaskStep(step: TaskStepKey, showMessage: boolean) {
     }
   }
 
-  if (step === 'binding') {
+  if (step === 'template') {
     if (!formState.templateIds.length) {
       if (showMessage) {
         message.warning('请至少选择一个关联内容模板。');
       }
       return false;
     }
+    if (!formState.templateDatasetIds.length) {
+      if (showMessage) {
+        message.warning('请至少选择一个模板数据集。');
+      }
+      return false;
+    }
+  }
+
+  if (step === 'push') {
     if (!formState.channelIds.length) {
       if (showMessage) {
         message.warning('请至少选择一个推送渠道。');
@@ -582,7 +656,7 @@ function validateTaskStep(step: TaskStepKey, showMessage: boolean) {
     }
   }
 
-  if (step === 'rule') {
+  if (step === 'schedule') {
     if (!formState.triggerTypes.length) {
       if (showMessage) {
         message.warning('请至少配置一种触发方式。');
@@ -621,8 +695,9 @@ function validateTaskStep(step: TaskStepKey, showMessage: boolean) {
 const isFormValid = computed(() => {
   return (
     validateTaskStep('base', false) &&
-    validateTaskStep('binding', false) &&
-    validateTaskStep('rule', false)
+    validateTaskStep('template', false) &&
+    validateTaskStep('push', false) &&
+    validateTaskStep('schedule', false)
   );
 });
 
@@ -662,6 +737,7 @@ watch(hasActiveTask, (value) => {
 watch(
   () => [...formState.templateIds],
   () => {
+    syncTemplateDatasetSelection();
     const validValues = new Set(eventFieldOptions.value.map((item) => item.value));
     formState.eventRules = formState.eventRules.filter((item) => validValues.has(buildRuleValue(item) ?? ''));
 
@@ -810,7 +886,7 @@ function handleTemplateDragStart(event: DragEvent, templateId: number): void {
 }
 
 function addTemplateToSelection(templateId: number): void {
-  const template = templates.find((item) => item.id === templateId);
+  const template = enabledTaskTemplates.value.find((item) => item.id === templateId);
   if (template) {
     if (!formState.templateIds.includes(templateId)) {
       formState.templateIds.push(templateId);
@@ -827,6 +903,32 @@ function removeTemplateFromSelection(templateId: number): void {
     formState.templateIds = formState.templateIds.filter((id) => id !== templateId);
     message.success(`已移除模板：${template.templateName}`);
   }
+}
+
+function syncTemplateDatasetSelection() {
+  const availableIds = availableTemplateDatasets.value.map((item) => item.id);
+  const availableIdSet = new Set(availableIds);
+  const nextIds = formState.templateDatasetIds.filter((datasetId) => availableIdSet.has(datasetId));
+
+  formState.templateDatasetIds = nextIds.length ? nextIds : availableIds;
+}
+
+function toggleTemplateDatasetSelection(datasetId: number) {
+  if (!availableTemplateDatasets.value.some((item) => item.id === datasetId)) {
+    return;
+  }
+
+  if (formState.templateDatasetIds.includes(datasetId)) {
+    const nextIds = formState.templateDatasetIds.filter((item) => item !== datasetId);
+    formState.templateDatasetIds = nextIds.length ? nextIds : [datasetId];
+    return;
+  }
+
+  formState.templateDatasetIds = [...formState.templateDatasetIds, datasetId];
+}
+
+function selectAllTemplateDatasets() {
+  formState.templateDatasetIds = availableTemplateDatasets.value.map((item) => item.id);
 }
 
 function handleTemplateDrop(event: DragEvent): void {
@@ -933,6 +1035,8 @@ function goCompactNextPage() {
 }
 
 function resetForm() {
+  const defaultTemplate = enabledTaskTemplates.value[0] ?? templates[0];
+
   Object.assign(formState, {
     id: 0,
     taskCode: buildTaskCode(),
@@ -940,7 +1044,8 @@ function resetForm() {
     taskType: 'single_push',
     creator: '',
     remark: '',
-    templateIds: [templates.find((item) => item.status === 1)?.id ?? templates[0].id],
+    templateIds: [defaultTemplate.id],
+    templateDatasetIds: [...defaultTemplate.datasetIds],
     effectiveTime: '2026-04-25 09:00',
     slaLevel: 'P3',
     channelIds: channels.filter((item) => item.channelStatus === 1).slice(0, 1).map((item) => item.id),
@@ -1006,6 +1111,8 @@ function goToNextDrawerStep() {
 }
 
 function fillForm(record: TaskItem, mode: DrawerMode) {
+  const recordTemplate = templates.find((item) => item.id === record.templateId);
+
   Object.assign(formState, {
     id: mode === 'copy' ? 0 : record.id,
     taskCode: mode === 'copy' ? buildTaskCode() : record.taskCode,
@@ -1014,6 +1121,7 @@ function fillForm(record: TaskItem, mode: DrawerMode) {
     creator: record.creator,
     remark: record.remark,
     templateIds: [record.templateId],
+    templateDatasetIds: [...(record.templateDatasetIds?.length ? record.templateDatasetIds : recordTemplate?.datasetIds ?? [])],
     effectiveTime: record.effectiveTime,
     slaLevel: record.slaLevel,
     channelIds: [...record.channelIds],
@@ -1088,6 +1196,7 @@ function buildTaskFromForm(base?: TaskItem): TaskItem {
     remark: formState.remark.trim(),
     templateId: primaryTemplateId,
     templateName: template.templateName,
+    templateDatasetIds: [...formState.templateDatasetIds],
     status: base?.status ?? 0,
     effectiveTime: formState.effectiveTime.trim(),
     slaLevel: formState.slaLevel,
@@ -1112,7 +1221,7 @@ function buildTaskFromForm(base?: TaskItem): TaskItem {
 
 function saveTask() {
   if (!isFormValid.value) {
-    message.error('请补齐任务名称、模板、渠道、触发规则和接收对象');
+    message.error('请补齐任务名称、模板与数据集、推送渠道、接收对象和调度规则');
     return;
   }
 
@@ -1407,7 +1516,7 @@ function deleteTask(record?: TaskItem | null) {
     <section class="toolbar-card">
       <div>
         <h3>推送任务管理台</h3>
-        <p>统一配置任务主体、触发规则、推送对象、SLA、调度策略。</p>
+        <p>统一配置基础信息、模板数据集、推送对象与调度策略，按四步完成任务维护。</p>
         <div v-if="hasTemplateRouteFilter" class="toolbar-route-filter">
           <a-tag color="blue">模板筛选</a-tag>
           <span>{{ templateFilterName || `模板 ID ${templateFilterId}` }}</span>
@@ -1415,7 +1524,6 @@ function deleteTask(record?: TaskItem | null) {
         </div>
       </div>
       <div class="toolbar-card__actions">
-        <a-input v-model:value="keyword" style="width: 220px" allow-clear placeholder="搜索任务名称、编码、模板" />
         <a-select v-model:value="typeFilter" :options="[
           { label: '全部类型', value: 'all' },
           { label: '单向推送', value: 'single_push' },
@@ -1430,6 +1538,7 @@ function deleteTask(record?: TaskItem | null) {
           { label: '异常', value: 4 },
           { label: '异常关注', value: 'attention' }
         ]" />
+        <a-input v-model:value="keyword" style="width: 220px" allow-clear placeholder="搜索任务名称、编码、模板" />
         <a-button @click="resetFilters">重置筛选</a-button>
         <a-button :disabled="!selectedTaskIds.length" @click="batchTestSelected">批量测试</a-button>
         <a-button :disabled="!selectedTaskIds.length" @click="batchStopSelected">批量停用</a-button>
@@ -1455,7 +1564,7 @@ function deleteTask(record?: TaskItem | null) {
         <a-table v-if="!hasActiveTask" :data-source="pagedTasks" :pagination="pagination" row-key="id"
           :row-selection="rowSelection" :custom-row="getTableRowProps" :scroll="{ x: 1120 }"
           @change="handleTableChange">
-          <a-table-column title="任务名称" key="taskName" :width="260">
+          <a-table-column v-bind="getTableColumnProps('text')" title="任务名称" key="taskName" :width="260">
             <template #default="{ record }">
               <button class="task-entry" :class="{ 'is-active': record.id === activeTaskId }" type="button"
                 @click.stop="setActive(record.id)">
@@ -1464,27 +1573,27 @@ function deleteTask(record?: TaskItem | null) {
               </button>
             </template>
           </a-table-column>
-          <a-table-column title="任务类型" key="taskType" :width="120">
+          <a-table-column v-bind="getTableColumnProps('fixed')" title="任务类型" key="taskType" :width="120">
             <template #default="{ record }">
               <a-tag :color="record.taskType === 'closed_loop' ? 'purple' : 'blue'">
                 {{ getTaskTypeLabel(record.taskType) }}
               </a-tag>
             </template>
           </a-table-column>
-          <a-table-column title="模板" data-index="templateName" key="templateName" :width="180" />
-          <a-table-column title="触发方式" key="triggerType" :width="110">
+          <a-table-column v-bind="getTableColumnProps('text')" title="模板" data-index="templateName" key="templateName" :width="180" />
+          <a-table-column v-bind="getTableColumnProps('fixed')" title="触发方式" key="triggerType" :width="110">
             <template #default="{ record }">{{ getTriggerTypeText(record.triggerTypes) }}</template>
           </a-table-column>
-          <a-table-column title="SLA" data-index="slaLevel" key="slaLevel" :width="80" />
-          <a-table-column title="状态" key="status" :width="100">
+          <a-table-column v-bind="getTableColumnProps('fixed')" title="SLA" data-index="slaLevel" key="slaLevel" :width="80" />
+          <a-table-column v-bind="getTableColumnProps('fixed')" title="状态" key="status" :width="100">
             <template #default="{ record }">
               <StatusTag :value="record.status" type="task" />
             </template>
           </a-table-column>
-          <a-table-column title="成功率" data-index="successRate" key="successRate" :width="90" />
-          <a-table-column title="创建时间" data-index="createTime" key="createTime" :width="160" />
-          <a-table-column title="下次执行" data-index="nextRunTime" key="nextRunTime" :width="160" />
-          <a-table-column title="操作" key="action" :width="300" fixed="right">
+          <a-table-column v-bind="getTableColumnProps('number')" title="成功率" data-index="successRate" key="successRate" :width="90" />
+          <a-table-column v-bind="getTableColumnProps('text')" title="创建时间" data-index="createTime" key="createTime" :width="160" />
+          <a-table-column v-bind="getTableColumnProps('text')" title="下次执行" data-index="nextRunTime" key="nextRunTime" :width="160" />
+          <a-table-column v-bind="getTableColumnProps('action')" title="操作" key="action" :width="300" fixed="right">
             <template #default="{ record }">
               <div class="table-actions">
                 <a-button size="small" type="link" @click="openEditDrawer(record)"
@@ -1679,28 +1788,41 @@ function deleteTask(record?: TaskItem | null) {
           </a-form-item>
         </section>
 
-        <section v-show="drawerActiveStep === 'binding'" class="drawer-step-panel">
+        <section v-show="drawerActiveStep === 'template'" class="drawer-step-panel">
           <div class="task-template-binding">
             <div class="task-template-tree-panel">
-              <div class="task-template-tree-panel__head">
+              <div class="task-template-library-head">
                 <strong>内容模板库</strong>
-                <span>按资产分类组织，双击或拖拽模板到右侧区域</span>
+                <span>{{ enabledTaskTemplates.length }} 个已启用模板 · 双击或拖入右侧</span>
               </div>
-              <div class="task-template-tree">
-                <details v-for="levelOne in templateTreeNodes" :key="levelOne.key" open
+              <div class="task-template-library-toolbar">
+                <a-input v-model:value="templateTreeKeyword" placeholder="搜索分类或模板" allow-clear />
+                <a-button size="small" @click="templateTreeKeyword = ''">全部</a-button>
+              </div>
+              <div v-if="filteredTemplateTreeNodes.length" class="task-template-tree">
+                <details v-for="levelOne in filteredTemplateTreeNodes" :key="levelOne.key" open
                   class="task-template-tree__node task-template-tree__node--level1">
-                  <summary class="task-template-tree__summary task-template-tree__summary--level1">
-                    <span class="task-template-tree__title">{{ levelOne.title }}</span>
+                  <summary class="task-template-tree__summary ">
+                    <span class="asset-tree-node__badge asset-tree-node__badge--c1">C1</span>
+                    <span class="task-template-tree__title task-template-tree__summary--level1">{{ levelOne.title
+                      }}</span>
+                    <span class="asset-tree-node__count">{{ countTemplateLeafNodes(levelOne.children) }}</span>
                   </summary>
                   <div v-for="levelTwo in levelOne.children ?? []" :key="levelTwo.key">
-                    <details class="task-template-tree__node task-template-tree__node--level2">
-                      <summary class="task-template-tree__summary task-template-tree__summary--level2">
-                        <span class="task-template-tree__title">{{ levelTwo.title }}</span>
+                    <details class="task-template-tree__node task-template-tree__node--level2" open>
+                      <summary class="task-template-tree__summary">
+                        <span class="asset-tree-node__badge asset-tree-node__badge--c2">C2</span>
+                        <span class="task-template-tree__subtitle task-template-tree__summary--level2">{{ levelTwo.title
+                          }}</span>
+                        <span class="asset-tree-node__count">{{ countTemplateLeafNodes(levelTwo.children) }}</span>
                       </summary>
                       <div v-for="levelThree in levelTwo.children ?? []" :key="levelThree.key">
-                        <details class="task-template-tree__node task-template-tree__node--level3">
-                          <summary class="task-template-tree__summary task-template-tree__summary--level3">
-                            <span class="task-template-tree__title">{{ levelThree.title }}</span>
+                        <details class="task-template-tree__node task-template-tree__node--level3" open>
+                          <summary class="task-template-tree__summary">
+                            <span class="asset-tree-node__badge asset-tree-node__badge--c3">C3</span>
+                            <span class="task-template-tree__leaf-title task-template-tree__summary--level3">{{
+                              levelThree.title }}</span>
+                            <span class="asset-tree-node__count">{{ levelThree.children?.length ?? 0 }}</span>
                           </summary>
                           <div class="task-template-tree__leaf-group">
                             <button v-for="leaf in levelThree.children ?? []" :key="leaf.key" type="button"
@@ -1710,6 +1832,13 @@ function deleteTask(record?: TaskItem | null) {
                               <strong>{{ leaf.template?.templateName }}</strong>
                               <span>{{ leaf.template?.templateType === 'rich_text' ? '文本消息模板' : '图表卡片模板' }} ·
                                 双击或拖入右侧</span>
+                              <small>
+                                {{ leaf.template?.datasetIds.length ?? 0 }} 个模板数据集 ·
+                                {{ leaf.template?.assetCategory
+                                  ?
+                                  `${leaf.template.assetCategory.c1}/${leaf.template.assetCategory.c2}/${leaf.template.assetCategory.c3}`
+                                : '未分类' }}
+                              </small>
                             </button>
                           </div>
                         </details>
@@ -1718,23 +1847,26 @@ function deleteTask(record?: TaskItem | null) {
                   </div>
                 </details>
               </div>
+              <a-empty v-else description="未找到匹配的内容模板" />
             </div>
 
             <section class="task-template-dropzone" @dragover.prevent @drop="handleTemplateDrop">
-              <div class="task-template-dropzone__head">
+              <div class="task-template-library-head">
                 <strong>已关联模板</strong>
                 <span>{{ formTemplates.length }} 个已选模板</span>
               </div>
               <div class="task-template-dropzone__content">
                 <a-empty v-if="!formTemplates.length" description="从左侧拖拽模板到这里" />
                 <div v-else class="task-template-cards">
-                  <div v-for="template in formTemplates" :key="template.id" class="task-template-card">
-                    <div>
+                  <article v-for="template in formTemplates" :key="template.id" class="task-template-card">
+                    <div class="task-template-card__meta">
                       <strong>{{ template.templateName }}</strong>
-                      <small>{{ template.templateType === 'rich_text' ? '文本消息模板' : '图表卡片模板' }} · {{ template.assetCategory
-                        ?
-                        `${template.assetCategory.c1}/${template.assetCategory.c2}/${template.assetCategory.c3}` : '未分类'
-                        }}</small>
+                      <small>{{ template.templateType === 'rich_text' ? '文本消息模板' : '图表卡片模板' }} · {{
+                        template.assetCategory
+                          ?
+                          `${template.assetCategory.c1}/${template.assetCategory.c2}/${template.assetCategory.c3}` : '未分类'
+                      }}</small>
+                      <p>已带入 {{ template.datasetIds.length }} 个模板数据集，可继续在下方数据集区域做任务级筛选。</p>
                     </div>
                     <div class="task-template-card__actions">
                       <StatusTag :value="template.status" type="template" />
@@ -1742,38 +1874,59 @@ function deleteTask(record?: TaskItem | null) {
                         移除
                       </a-button>
                     </div>
-                  </div>
+                  </article>
                 </div>
               </div>
             </section>
           </div>
+
+          <section class="task-dataset-panel">
+            <div class="task-dataset-panel__head">
+              <div>
+                <strong>模板数据集</strong>
+                <span>参考已选内容模板，勾选本任务允许引用的数据集字段，事件规则将基于这里的字段范围生成。</span>
+              </div>
+            </div>
+
+            <a-empty v-if="!availableTemplateDatasets.length" description="请先选择内容模板，再关联模板数据集" />
+            <div v-else class="task-dataset-grid">
+              <button v-for="dataset in availableTemplateDatasets" :key="dataset.id" type="button"
+                class="task-dataset-card" :class="{ 'is-active': formState.templateDatasetIds.includes(dataset.id) }"
+                @click="toggleTemplateDatasetSelection(dataset.id)">
+                <div class="task-dataset-card__top">
+                  <strong>{{ dataset.datasetName }}</strong>
+                  <a-tag :color="dataset.status === 1 ? 'success' : dataset.status === 2 ? 'warning' : 'default'">
+                    {{ dataset.status === 1 ? '启用' : dataset.status === 2 ? '停用' : '草稿' }}
+                  </a-tag>
+                </div>
+                <span>{{ dataset.sourceName }} · {{ dataset.queryMode === 'db_sql' ? 'SQL 数据集' : '直连数据集' }}</span>
+                <small>{{ dataset.assetPath.c1 }}/{{ dataset.assetPath.c2 }}/{{ dataset.assetPath.c3 }}</small>
+              </button>
+            </div>
+          </section>
+        </section>
+
+        <section v-show="drawerActiveStep === 'push'" class="drawer-step-panel">
           <a-form-item label="推送渠道" required>
             <a-select v-model:value="formState.channelIds" mode="multiple" :options="channelOptions" />
           </a-form-item>
-          <div class="drawer-grid">
-            <a-form-item label="接收对象配置方式" required>
-              <a-segmented v-model:value="formState.receiverMode" :options="[
-                { label: '人工维护', value: 'manual' },
-                { label: '上传解析', value: 'upload' }
-              ]" />
-            </a-form-item>
-            <a-form-item label="节假日剔除">
-              <a-checkbox v-model:checked="formState.excludeHoliday">剔除节假日</a-checkbox>
-            </a-form-item>
-          </div>
-          <div v-if="formState.receiverMode === 'upload'" class="upload-parser">
+
+
+
+          <div class="upload-parser">
             <div>
               <strong>接收对象上传解析</strong>
               <p>模拟上传人员/群组清单后自动解析绑定，解析后仍可在下方人工调整。</p>
             </div>
             <a-button @click="parseUploadReceivers">解析示例清单</a-button>
           </div>
-          <a-form-item label="接收对象" required>
-            <a-textarea v-model:value="formState.receiversText" :rows="4" placeholder="请输入人员、群组或组织，多个对象用逗号或换行分隔" />
+
+          <a-form-item :label="'推送对象'" required>
+            <a-textarea v-model:value="formState.receiversText" :rows="4" placeholder="导入后可继续补充人员、群组或组织，多个对象用逗号或换行分隔" />
           </a-form-item>
         </section>
 
-        <section v-show="drawerActiveStep === 'rule'" class="drawer-step-panel">
+        <section v-show="drawerActiveStep === 'schedule'" class="drawer-step-panel">
           <div class="drawer-grid">
             <a-form-item label="触发方式" required>
               <a-select v-model:value="formState.triggerTypes" mode="multiple" :options="[
@@ -1782,31 +1935,36 @@ function deleteTask(record?: TaskItem | null) {
                 { label: 'API 触发', value: 'api' }
               ]" />
             </a-form-item>
-            <a-form-item v-if="hasEventTrigger" label="条件组合" required>
-              <a-segmented v-model:value="formState.triggerLogic" :options="[
-                { label: 'AND', value: 'AND' },
-                { label: 'OR', value: 'OR' }
-              ]" />
-            </a-form-item>
           </div>
+
+          <a-form-item label="节假日剔除">
+            <a-checkbox v-model:checked="formState.excludeHoliday">剔除节假日后不生成节假日调度实例</a-checkbox>
+          </a-form-item>
 
           <section v-if="hasEventTrigger" class="event-rule-panel">
             <div class="event-rule-panel__head">
               <div>
                 <strong>事件触发规则</strong>
                 <p>
-                  字段来源于当前内容模板绑定的数据集：{{ primaryFormTemplate.templateName }}，共
+                  字段来源于模板步骤中已勾选的数据集：{{ primaryFormTemplate?.templateName ?? '未选择模板' }}，共
                   {{ eventFieldOptions.length }} 个可选字段。
                 </p>
               </div>
               <a-button @click="addEventRule">新增规则</a-button>
             </div>
 
+            <a-form-item label="条件组合" required class="event-rule-panel__logic">
+              <a-segmented v-model:value="formState.triggerLogic" :options="[
+                { label: 'AND', value: 'AND' },
+                { label: 'OR', value: 'OR' }
+              ]" />
+            </a-form-item>
+
             <a-alert v-if="!eventFieldOptions.length" type="warning" show-icon
-              message="当前内容模板未绑定可配置字段的数据集，请先切换模板或维护模板数据集。" class="mb-16" />
+              message="当前模板步骤未勾选可配置字段的数据集，请先回到模板选择步骤补齐。" class="mb-16" />
 
             <div class="dataset-field-source">
-              <a-tag v-for="dataset in formTemplateDatasets" :key="dataset?.id">
+              <a-tag v-for="dataset in selectedTemplateDatasets" :key="dataset?.id">
                 {{ dataset?.datasetName }}
               </a-tag>
             </div>
@@ -1850,7 +2008,7 @@ function deleteTask(record?: TaskItem | null) {
               ]" placeholder="请选择重试策略" />
             </a-form-item>
           </div>
-          <a-form-item label="触发规则摘要" required>
+          <a-form-item label="调度规则摘要" required>
             <a-textarea v-model:value="formState.triggerSummary" :rows="4"
               placeholder="描述 cron 定时规则、事件条件、API 状态值或组合触发语义" />
           </a-form-item>
@@ -1858,7 +2016,7 @@ function deleteTask(record?: TaskItem | null) {
       </a-form>
 
       <a-alert v-if="!isFormValid" type="warning" show-icon
-        message="保存前需补齐任务名称、模板、渠道、接收对象和触发规则；定时触发需填写合法 cron 表达式，闭环任务必须设置 SLA。" class="mb-16" />
+        message="保存前需补齐任务名称、模板与数据集、推送渠道、接收对象和调度规则；定时触发需填写合法 cron 表达式，闭环任务必须设置 SLA。" class="mb-16" />
 
       <div class="drawer-actions">
         <a-button @click="closeDrawer">取消</a-button>
@@ -2290,7 +2448,7 @@ function deleteTask(record?: TaskItem | null) {
 
 .drawer-step-shortcuts {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
   gap: 10px;
   margin-top: 12px;
 }
@@ -2451,6 +2609,107 @@ function deleteTask(record?: TaskItem | null) {
   margin-bottom: 16px;
 }
 
+.push-mode-panel,
+.task-dataset-panel {
+  padding: 16px;
+  border: 1px solid #e1e8f2;
+  border-radius: 18px;
+  background: linear-gradient(180deg, #fbfdff, #f8fbff);
+}
+
+.push-mode-panel__head,
+.task-dataset-panel__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.push-mode-panel__head strong,
+.task-dataset-panel__head strong {
+  color: #14213d;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.push-mode-panel__head span,
+.task-dataset-panel__head span,
+.push-mode-card small,
+.task-dataset-card span,
+.task-dataset-card small {
+  color: #72839a;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.push-mode-grid,
+.task-dataset-grid,
+.task-template-cards {
+  display: grid;
+  gap: 12px;
+}
+
+.push-mode-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.task-dataset-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.push-mode-card,
+.task-dataset-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 14px 16px;
+  border: 1px solid rgba(205, 219, 234, 0.9);
+  border-radius: 16px;
+  background: #fff;
+  color: #14213d;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    transform 0.2s ease,
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.push-mode-card:hover,
+.task-dataset-card:hover {
+  border-color: rgba(29, 78, 216, 0.28);
+  box-shadow: 0 10px 22px rgba(19, 42, 73, 0.06);
+  transform: translateY(-1px);
+}
+
+.push-mode-card.is-active,
+.task-dataset-card.is-active {
+  border-color: rgba(29, 78, 216, 0.32);
+  background: linear-gradient(135deg, #f5f9ff, #fffaf4);
+  box-shadow: 0 12px 24px rgba(19, 42, 73, 0.08);
+}
+
+.push-mode-card span {
+  color: #1d4ed8;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.push-mode-card strong,
+.task-dataset-card strong {
+  color: #14213d;
+  font-size: 14px;
+}
+
+.task-dataset-card__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
 .event-rule-panel {
   margin-bottom: 16px;
 }
@@ -2510,6 +2769,10 @@ function deleteTask(record?: TaskItem | null) {
   margin-bottom: 12px;
 }
 
+.event-rule-panel__logic {
+  margin-bottom: 12px;
+}
+
 .dataset-field-source {
   display: flex;
   flex-wrap: wrap;
@@ -2532,8 +2795,8 @@ function deleteTask(record?: TaskItem | null) {
 
 .task-template-binding {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
-  gap: 20px;
+  grid-template-columns: minmax(260px, 1.1fr) minmax(0, 0.9fr);
+  gap: 12px;
   margin-bottom: 24px;
 }
 
@@ -2545,31 +2808,92 @@ function deleteTask(record?: TaskItem | null) {
   background: #fbfdff;
 }
 
-.task-template-tree-panel__head {
+.task-template-library-head {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-bottom: 16px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
 }
 
-.task-template-tree-panel__head strong {
+.task-template-library-head strong {
   color: #14213d;
   font-size: 14px;
   font-weight: 600;
 }
 
-.task-template-tree-panel__head span {
+.task-template-library-head span {
   color: #72839a;
   font-size: 12px;
 }
 
-.task-template-tree {
-  max-height: 400px;
-  overflow-y: auto;
+.task-template-library-toolbar {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 16px;
 }
 
-.task-template-tree details {
-  margin-bottom: 8px;
+.task-template-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 520px;
+  max-height: 610px;
+  overflow: auto;
+}
+
+.asset-tree-node__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 5px;
+  color: #fff;
+  font-size: 16px;
+  letter-spacing: 0.02em;
+  box-shadow: 0 4px 10px rgba(31, 42, 68, 0.1);
+}
+
+.asset-tree-node__badge--c1 {
+  background: linear-gradient(180deg, #222733 0%, #222733 100%);
+}
+
+.asset-tree-node__badge--c2 {
+  background: linear-gradient(180deg, #727272 0%, #727272 100%);
+}
+
+.asset-tree-node__badge--c3 {
+  background: linear-gradient(180deg, #c2c4c3 0%, #c2c4c3 100%);
+}
+
+.asset-tree-node__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: #e6f4ff;
+  color: #1890ff;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.task-template-tree__node,
+.task-template-tree__leaf-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.task-template-tree__node {
+  padding: 10px 12px;
+  border: 1px solid rgba(23, 100, 255, 0.08);
+  border-radius: 8px;
+  background: #fff;
 }
 
 .task-template-tree__node--level2,
@@ -2582,10 +2906,8 @@ function deleteTask(record?: TaskItem | null) {
 .task-template-tree__summary {
   display: flex;
   align-items: center;
-  padding: 8px 12px;
-  border-radius: 6px;
+  gap: 8px;
   cursor: pointer;
-  transition: background-color 0.2s ease;
   list-style: none;
 }
 
@@ -2595,32 +2917,24 @@ function deleteTask(record?: TaskItem | null) {
 
 .task-template-tree__summary::before {
   content: '';
-  width: 16px;
-  height: 16px;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%2372839a' d='M6 4l4 4-4 4z'/%3E%3C/svg%3E") no-repeat center;
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid #7e8da5;
+  border-bottom: 2px solid #7e8da5;
+  transform: rotate(-45deg);
   transition: transform 0.2s ease;
 }
 
-details[open]>.task-template-tree__summary::before {
-  transform: rotate(90deg);
-}
-
-.task-template-tree__summary:hover {
-  background: #f0f5ff;
+.task-template-tree__node[open]>.task-template-tree__summary::before {
+  transform: rotate(45deg);
 }
 
 .task-template-tree__summary--level1 {
-  background: #f8fafc;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .task-template-tree__summary--level2 {
-  background: #fbfdff;
   font-weight: 500;
-}
-
-.task-template-tree__summary--level3 {
-  background: #ffffff;
 }
 
 .task-template-tree__title {
@@ -2628,31 +2942,46 @@ details[open]>.task-template-tree__summary::before {
   font-size: 13px;
 }
 
+.task-template-tree__subtitle {
+  color: #14213d;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.task-template-tree__leaf-title {
+  color: #74839a;
+  font-size: 12px;
+}
+
 .task-template-tree__leaf-group {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 0 8px 20px;
+  margin-top: 2px;
 }
 
 .task-template-tree__template {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   padding: 10px 12px;
-  border: 1px solid #e1e8f2;
-  border-radius: 6px;
-  background: #ffffff;
+  border: 1px solid rgba(205, 219, 234, 0.9);
+  border-radius: 8px;
+  background: linear-gradient(135deg, #fff9f3, #f7fbff);
   color: #14213d;
   text-align: left;
-  cursor: pointer;
-  transition: all 0.2s ease;
+  cursor: grab;
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease,
+    transform 0.2s ease;
 }
 
 .task-template-tree__template:hover {
-  border-color: #3b82f6;
-  background: #f0f5ff;
+  border-color: rgba(29, 78, 216, 0.28);
+  box-shadow: 0 10px 22px rgba(19, 42, 73, 0.06);
   transform: translateY(-1px);
+}
+
+.task-template-tree__template:active {
+  cursor: grabbing;
 }
 
 .task-template-tree__template strong {
@@ -2660,78 +2989,92 @@ details[open]>.task-template-tree__summary::before {
   font-weight: 500;
 }
 
-.task-template-tree__template span {
+.task-template-tree__template span,
+.task-template-tree__template small {
   color: #72839a;
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .task-template-dropzone {
-  min-height: 200px;
+  min-height: 520px;
   display: flex;
   flex-direction: column;
-}
-
-.task-template-dropzone__head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 16px;
-}
-
-.task-template-dropzone__head strong {
-  color: #14213d;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.task-template-dropzone__head span {
-  color: #72839a;
-  font-size: 12px;
+  background: #fbfdff;
 }
 
 .task-template-dropzone__content {
   flex: 1;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+
+.task-template-cards {
+  display: grid;
+  align-content: start;
+  align-items: start;
+  width: 100%;
+  grid-template-columns: repeat(1, minmax(0, 1fr));
 }
 
 .task-template-card {
   display: flex;
-  justify-content: space-between;
   align-items: center;
+  align-self: start;
+  gap: 8px;
   width: 100%;
-  padding: 16px;
-  border: 1px solid #e1e8f2;
+  padding: 6px 10px;
+  border: 1px solid rgba(205, 219, 234, 0.9);
   border-radius: 8px;
   background: #ffffff;
 }
 
-.task-template-card div:first-child {
+.task-template-card__meta {
+  min-width: 0;
   display: flex;
+  flex: 1;
   flex-direction: column;
-  gap: 4px;
+  align-items: flex-start;
+  gap: 2px;
 }
 
 .task-template-card strong {
   color: #14213d;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
+  line-height: 1.2;
 }
 
-.task-template-card small {
+.task-template-card small,
+.task-template-card p {
   color: #72839a;
   font-size: 12px;
+  margin: 0;
+  line-height: 1.4;
+}
+
+.task-template-card p {
+  white-space: normal;
 }
 
 .task-template-card__actions {
   display: flex;
+  flex: 0 0 auto;
+  flex-direction: row;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
+  align-self: center;
 }
 
 @media (max-width: 1280px) {
   .task-template-binding {
+    grid-template-columns: 1fr;
+  }
+
+  .task-template-cards,
+  .push-mode-grid,
+  .task-dataset-grid {
     grid-template-columns: 1fr;
   }
 
@@ -2773,6 +3116,10 @@ details[open]>.task-template-tree__summary::before {
   .drawer-step-shortcuts,
   .drawer-grid {
     grid-template-columns: 1fr;
+  }
+
+  .task-template-library-toolbar {
+    flex-direction: column;
   }
 
   .toolbar-filter-panel__head,

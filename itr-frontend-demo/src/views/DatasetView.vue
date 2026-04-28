@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch, h, nextTick } from 'vue';
+import { computed, ref, watch, h, nextTick, type CSSProperties } from 'vue';
+import { message, Modal } from 'ant-design-vue';
 
 import AssetTreeFilter from '@/components/AssetTreeFilter.vue';
 import StatusTag from '@/components/StatusTag.vue';
@@ -20,6 +21,7 @@ import type {
   SampleRow,
   SourceFieldOption
 } from '@/types';
+import { getSampleColumnDisplayType, getTableColumnProps, getTableTextAlign } from '@/utils/table';
 
 type SampleTableRow = SampleRow & { __rowKey: string };
 
@@ -28,6 +30,7 @@ const nowText = '2026-04-23 15:30';
 const pageSize = 5;
 const allSourceFilterValue = 'all';
 const allTypeFilterValue = 'all';
+const allStatusFilterValue = 'all';
 
 const sourceTypeLabels: Record<DataSourceItem['sourceType'], string> = {
   db: 'DB',
@@ -55,7 +58,8 @@ const fieldInputRef = ref<HTMLElement | null>(null);
 const filterForm = ref({
   keyword: '',
   sourceId: allSourceFilterValue as number | typeof allSourceFilterValue,
-  sourceType: allTypeFilterValue as DataSourceItem['sourceType'] | typeof allTypeFilterValue
+  sourceType: allTypeFilterValue as DataSourceItem['sourceType'] | typeof allTypeFilterValue,
+  status: allStatusFilterValue as DatasetItem['status'] | typeof allStatusFilterValue
 });
 
 function buildAssetKeys(assetPath: AssetPath) {
@@ -145,6 +149,14 @@ const typeFilterOptions = [
   { label: 'DB', value: 'db' },
   { label: 'API', value: 'api' },
   { label: 'BI', value: 'bi' }
+] as const;
+
+const statusFilterOptions = [
+  { label: '全部状态', value: allStatusFilterValue },
+  { label: '草稿', value: 0 },
+  { label: '启用', value: 1 },
+  { label: '停用', value: 2 },
+  { label: '删除', value: 3 }
 ] as const;
 
 function getSourceById(sourceId: number) {
@@ -244,10 +256,12 @@ const filteredDatasetRows = computed(() => {
     const matchType =
       filterForm.value.sourceType === allTypeFilterValue ||
       item.sourceType === filterForm.value.sourceType;
+    const matchStatus =
+      filterForm.value.status === allStatusFilterValue || item.status === filterForm.value.status;
     const matchAsset =
       !selectedAssetKey.value || buildAssetKeys(item.assetPath).includes(selectedAssetKey.value);
 
-    return matchKeyword && matchSource && matchType && matchAsset;
+    return matchKeyword && matchSource && matchType && matchStatus && matchAsset;
   });
 });
 
@@ -262,6 +276,7 @@ watch(
     filterForm.value.keyword,
     filterForm.value.sourceId,
     filterForm.value.sourceType,
+    filterForm.value.status,
     selectedAssetKey.value
   ],
   () => {
@@ -331,6 +346,19 @@ const activeSampleJson = computed(() =>
   JSON.stringify(activeSampleRows.value.map(({ __rowKey, ...row }) => row), null, 2)
 );
 
+function getSampleColumnHeaderStyle(fieldType?: string) {
+  const textAlign = getTableTextAlign(getSampleColumnDisplayType(fieldType));
+  const alignItems =
+    textAlign === 'right' ? 'flex-end' : textAlign === 'center' ? 'center' : 'flex-start';
+
+  return {
+    flexDirection: 'column',
+    alignItems,
+    gap: '2px',
+    textAlign
+  } satisfies CSSProperties;
+}
+
 function ensureVisiblePage(datasetId: number) {
   const index = filteredDatasetRows.value.findIndex((item) => item.id === datasetId);
 
@@ -357,6 +385,12 @@ function createDatasetCard() {
 }
 
 function editDataset(datasetId: number) {
+  const target = datasetRows.value.find((item) => item.id === datasetId);
+  if (target?.status === 3) {
+    message.warning('已删除的数据集不能编辑。');
+    return;
+  }
+
   loadDataset(datasetId);
   editMode.value = true;
 }
@@ -454,14 +488,77 @@ function enableEditMode() {
     return;
   }
 
+  if (activeDataset.value.status === 3) {
+    message.warning('已删除的数据集不能编辑。');
+    return;
+  }
+
   editMode.value = true;
+}
+
+function toggleDatasetStatus(datasetId: number) {
+  const target = datasetRows.value.find((item) => item.id === datasetId);
+
+  if (!target) {
+    return;
+  }
+
+  if (target.status === 3) {
+    message.warning('已删除的数据集不能调整启停状态。');
+    return;
+  }
+
+  target.status = target.status === 1 ? 2 : 1;
+  target.updateTime = nowText;
+
+  if (activeDatasetId.value === target.id && editMode.value && target.status === 2) {
+    editMode.value = false;
+  }
+
+  message.success(target.status === 1 ? `${target.datasetName} 已启用` : `${target.datasetName} 已停用`);
+}
+
+function deleteDataset(datasetId: number) {
+  const target = datasetRows.value.find((item) => item.id === datasetId);
+
+  if (!target) {
+    return;
+  }
+
+  if (target.referenceCount > 0) {
+    message.warning(`当前数据集已被 ${target.referenceCount} 处引用，暂不支持删除。`);
+    return;
+  }
+
+  if (target.status === 3) {
+    message.info('当前数据集已处于删除状态。');
+    return;
+  }
+
+  Modal.confirm({
+    title: '确认删除当前数据集？',
+    content: '删除后数据集进入逻辑删除状态，后续仍可通过状态筛选查看。',
+    okText: '确认删除',
+    cancelText: '取消',
+    onOk: () => {
+      target.status = 3;
+      target.updateTime = nowText;
+
+      if (activeDatasetId.value === target.id) {
+        editMode.value = false;
+      }
+
+      message.success(`${target.datasetName} 已删除`);
+    }
+  });
 }
 
 function resetFilters() {
   filterForm.value = {
     keyword: '',
     sourceId: allSourceFilterValue,
-    sourceType: allTypeFilterValue
+    sourceType: allTypeFilterValue,
+    status: allStatusFilterValue
   };
   selectedAssetKey.value = '';
   currentPage.value = 1;
@@ -554,6 +651,8 @@ function resetFieldTitle(fieldKey: string) {
           </p>
         </div>
         <div class="toolbar-card__actions">
+          <a-select v-model:value="filterForm.status" style="width: 140px" :options="statusFilterOptions"
+            @change="handleSearchChange" />
           <a-select v-model:value="filterForm.sourceType" style="width: 140px" :options="typeFilterOptions"
             @change="handleSearchChange" />
           <a-select v-model:value="filterForm.sourceId" style="width: 180px" :options="sourceFilterOptions"
@@ -587,7 +686,11 @@ function resetFieldTitle(fieldKey: string) {
               <small>{{ formatAssetPath(item.assetPath) }}</small>
               <em>输出 {{ item.outputType }} · 样本 {{ item.sampleCount }} 条 · {{ item.updateTime }}</em>
               <div class="dataset-item__actions">
-                <a-button size="small" type="link" @click="editDataset(item.id)">编辑</a-button>
+                <a-button size="small" type="link" :disabled="item.status === 3" @click="editDataset(item.id)">编辑</a-button>
+                <a-button size="small" type="link" :disabled="item.status === 3" @click="toggleDatasetStatus(item.id)">
+                  {{ item.status === 1 ? '停用' : item.status === 3 ? '已删除' : '启用' }}
+                </a-button>
+                <a-button size="small" type="link" danger :disabled="item.status === 3" @click="deleteDataset(item.id)">删除</a-button>
               </div>
             </article>
           </div>
@@ -620,7 +723,11 @@ function resetFieldTitle(fieldKey: string) {
               <small>{{ formatAssetPath(item.assetPath) }}</small>
               <em>输出 {{ item.outputType }} · 样本 {{ item.sampleCount }} 条 · {{ item.updateTime }}</em>
               <div class="dataset-item__actions">
-                <a-button size="small" type="link" @click="editDataset(item.id)">编辑</a-button>
+                <a-button size="small" type="link" :disabled="item.status === 3" @click="editDataset(item.id)">编辑</a-button>
+                <a-button size="small" type="link" :disabled="item.status === 3" @click="toggleDatasetStatus(item.id)">
+                  {{ item.status === 1 ? '停用' : item.status === 3 ? '已删除' : '启用' }}
+                </a-button>
+                <a-button size="small" type="link" danger :disabled="item.status === 3" @click="deleteDataset(item.id)">删除</a-button>
               </div>
             </article>
           </div>
@@ -694,7 +801,11 @@ function resetFieldTitle(fieldKey: string) {
 
               <div class="footer-actions">
                 <a-button @click="backToListView">返回列表</a-button>
-                <a-button v-if="!editMode" type="primary" @click="enableEditMode">编辑当前数据集</a-button>
+                <a-button :disabled="activeDataset.status === 3" @click="toggleDatasetStatus(activeDataset.id)">
+                  {{ activeDataset.status === 1 ? '停用数据集' : activeDataset.status === 3 ? '已删除' : '启用数据集' }}
+                </a-button>
+                <a-button danger :disabled="activeDataset.status === 3" @click="deleteDataset(activeDataset.id)">删除数据集</a-button>
+                <a-button v-if="!editMode" type="primary" :disabled="activeDataset.status === 3" @click="enableEditMode">编辑当前数据集</a-button>
                 <a-button v-else type="primary" @click="saveActiveDataset">保存配置</a-button>
               </div>
             </div>
@@ -714,17 +825,21 @@ function resetFieldTitle(fieldKey: string) {
                 <a-table :data-source="activeSampleRows" :locale="{ emptyText: '当前暂无可预览样本' }" :pagination="false"
                   row-key="__rowKey">
                   <!-- 动态生成表格列 -->
-                  <a-table-column v-for="col in activeSampleColumns" :key="col.key" :data-index="col.key">
+                  <a-table-column
+                    v-for="col in activeSampleColumns"
+                    :key="col.key"
+                    :data-index="col.key"
+                    v-bind="getTableColumnProps(getSampleColumnDisplayType(col.fieldType))"
+                  >
                     <!-- 自定义表头 -->
                     <template #title>
-                      <div class="editable-header" style="flex-direction: column; align-items: flex-start; gap: 2px;">
+                      <div class="editable-header" :style="getSampleColumnHeaderStyle(col.fieldType)">
                         <template v-if="!fieldEditMode || !editMode">
                           <p style="margin: 0;">{{ col.title }}</p>
                           <span style="font-size: 11px; color: #999;">{{ col.key }}</span>
                         </template>
                         <template v-else>
-                          <div class="header-display"
-                            style="flex-direction: column; align-items: flex-start; gap: 2px;">
+                          <div class="header-display" :style="getSampleColumnHeaderStyle(col.fieldType)">
                             <div style="display: flex; align-items: center; gap: 4px;">
                               <a-input v-model:value="tempFieldTitles[col.key]" size="small" style="width: 150px;" />
                               <a-button v-if="isTitleModified(col.key)" size="small" type="link" danger

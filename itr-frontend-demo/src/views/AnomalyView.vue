@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 
 import StatusTag from '@/components/StatusTag.vue';
 import { anomalies } from '@/mock/data';
+import { getTableColumnProps } from '@/utils/table';
 
 const activeId = ref<number>(anomalies[0].id);
 const levelFilter = ref<'all' | 'low' | 'medium' | 'high'>('all');
@@ -42,18 +43,18 @@ const activeAnomaly = computed(() => anomalies.find((item) => item.id === active
     <section class="content-grid">
       <a-card title="异常事件" :bordered="false" class="glass-card">
         <a-table :data-source="filteredAnomalies" :pagination="false" row-key="id">
-          <a-table-column title="任务" key="taskName">
+          <a-table-column v-bind="getTableColumnProps('text')" title="任务" key="taskName">
             <template #default="{ record }">
               <button class="link-button" type="button" @click="activeId = record.id">{{ record.taskName }}</button>
             </template>
           </a-table-column>
-          <a-table-column title="检测类型" data-index="detectType" key="detectType" />
-          <a-table-column title="状态" key="detectStatus">
+          <a-table-column v-bind="getTableColumnProps('fixed')" title="检测类型" data-index="detectType" key="detectType" />
+          <a-table-column v-bind="getTableColumnProps('fixed')" title="状态" key="detectStatus">
             <template #default="{ record }">
               <StatusTag :value="record.detectStatus" type="detect" />
             </template>
           </a-table-column>
-          <a-table-column title="等级" data-index="anomalyLevel" key="anomalyLevel" />
+          <a-table-column v-bind="getTableColumnProps('fixed')" title="等级" data-index="anomalyLevel" key="anomalyLevel" />
         </a-table>
       </a-card>
 

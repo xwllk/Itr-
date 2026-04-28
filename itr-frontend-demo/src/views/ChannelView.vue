@@ -6,6 +6,7 @@ import type { TablePaginationConfig } from 'ant-design-vue';
 import StatusTag from '@/components/StatusTag.vue';
 import { channels } from '@/mock/data';
 import type { ChannelItem, ChannelType } from '@/types';
+import { getTableColumnProps } from '@/utils/table';
 
 type ChannelStatusValue = ChannelItem['channelStatus'];
 type ChannelTypeFilter = 'all' | ChannelType;
@@ -589,7 +590,7 @@ function resetFilters() {
 
         <a-table :data-source="pagedChannels" :pagination="pagination" row-key="id" :scroll="{ x: 980 }"
           @change="handleTableChange">
-          <a-table-column title="渠道名称" key="channelName" :width="230">
+          <a-table-column v-bind="getTableColumnProps('text')" title="渠道名称" key="channelName" :width="230">
             <template #default="{ record }">
               <button class="channel-entry" :class="{ 'is-active': record.id === activeId }" type="button"
                 @click="setActive(record.id)">
@@ -598,22 +599,22 @@ function resetFilters() {
               </button>
             </template>
           </a-table-column>
-          <a-table-column title="类型" key="channelType" :width="120">
+          <a-table-column v-bind="getTableColumnProps('fixed')" title="类型" key="channelType" :width="120">
             <template #default="{ record }">
               <a-tag :color="getChannelTypeColor(record.channelType)">
                 {{ getChannelTypeLabel(record.channelType) }}
               </a-tag>
             </template>
           </a-table-column>
-          <a-table-column title="状态" key="channelStatus" :width="110">
+          <a-table-column v-bind="getTableColumnProps('fixed')" title="状态" key="channelStatus" :width="110">
             <template #default="{ record }">
               <StatusTag :value="record.channelStatus" type="channel" />
             </template>
           </a-table-column>
-          <a-table-column title="引用任务" data-index="referencedTaskCount" key="referencedTaskCount" :width="100" />
-          <a-table-column title="成功率" data-index="successRate" key="successRate" :width="100" />
-          <a-table-column title="最近校验" data-index="lastVerifyTime" key="lastVerifyTime" :width="170" />
-          <a-table-column title="操作" key="action" :width="180">
+          <a-table-column v-bind="getTableColumnProps('number')" title="引用任务" data-index="referencedTaskCount" key="referencedTaskCount" :width="100" />
+          <a-table-column v-bind="getTableColumnProps('number')" title="成功率" data-index="successRate" key="successRate" :width="100" />
+          <a-table-column v-bind="getTableColumnProps('text')" title="最近校验" data-index="lastVerifyTime" key="lastVerifyTime" :width="170" />
+          <a-table-column v-bind="getTableColumnProps('action')" title="操作" key="action" :width="180">
             <template #default="{ record }">
               <div class="table-actions">
                 <a-button size="small" type="link" @click="openEditDrawer(record)">编辑</a-button>

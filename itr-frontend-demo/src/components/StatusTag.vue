@@ -45,7 +45,7 @@ const config = computed(() => {
       fail: { color: 'warning', text: '执行失败' }
     },
     source: {
-      0: { color: 'default', text: '未校验' },
+      0: { color: 'default', text: '未测试' },
       1: { color: 'success', text: '可用' },
       2: { color: 'error', text: '不可用' }
     },

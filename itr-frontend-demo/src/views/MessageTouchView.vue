@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 
 import StatusTag from '@/components/StatusTag.vue';
 import { messageRecords } from '@/mock/data';
+import { getTableColumnProps } from '@/utils/table';
 
 const activeId = ref<number>(messageRecords[0].id);
 const sendFilter = ref<'all' | 'sending' | 'success' | 'fail'>('all');
@@ -42,14 +43,14 @@ const activeRecord = computed(() => messageRecords.find((item) => item.id === ac
     <section class="content-grid">
       <a-card title="消息记录" :bordered="false" class="glass-card">
         <a-table :data-source="filteredRecords" :pagination="false" row-key="id">
-          <a-table-column title="工单编码" key="ticketCode">
+          <a-table-column v-bind="getTableColumnProps('text')" title="工单编码" key="ticketCode">
             <template #default="{ record }">
               <button class="link-button" type="button" @click="activeId = record.id">{{ record.ticketCode }}</button>
             </template>
           </a-table-column>
-          <a-table-column title="任务" data-index="taskName" key="taskName" />
-          <a-table-column title="渠道" data-index="channelType" key="channelType" />
-          <a-table-column title="发送结果" key="sendResult">
+          <a-table-column v-bind="getTableColumnProps('text')" title="任务" data-index="taskName" key="taskName" />
+          <a-table-column v-bind="getTableColumnProps('fixed')" title="渠道" data-index="channelType" key="channelType" />
+          <a-table-column v-bind="getTableColumnProps('fixed')" title="发送结果" key="sendResult">
             <template #default="{ record }">
               <StatusTag :value="record.sendResult" type="send" />
             </template>

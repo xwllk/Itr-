@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 
 import StatusTag from '@/components/StatusTag.vue';
 import { dispatchRuns } from '@/mock/data';
+import { getTableColumnProps } from '@/utils/table';
 
 const statusFilter = ref<'all' | 0 | 1 | 2 | 3>('all');
 const activeId = ref<number>(dispatchRuns[0].id);
@@ -43,14 +44,14 @@ const activeRun = computed(() => dispatchRuns.find((item) => item.id === activeI
     <section class="content-grid">
       <a-card title="调度实例" :bordered="false" class="glass-card">
         <a-table :data-source="filteredRuns" :pagination="false" row-key="id">
-          <a-table-column title="实例编码" key="scheduleInstanceCode">
+          <a-table-column v-bind="getTableColumnProps('text')" title="实例编码" key="scheduleInstanceCode">
             <template #default="{ record }">
               <button class="link-button" type="button" @click="activeId = record.id">{{ record.scheduleInstanceCode }}</button>
             </template>
           </a-table-column>
-          <a-table-column title="任务" data-index="taskName" key="taskName" />
-          <a-table-column title="来源" data-index="triggerSource" key="triggerSource" />
-          <a-table-column title="状态" key="runStatus">
+          <a-table-column v-bind="getTableColumnProps('text')" title="任务" data-index="taskName" key="taskName" />
+          <a-table-column v-bind="getTableColumnProps('fixed')" title="来源" data-index="triggerSource" key="triggerSource" />
+          <a-table-column v-bind="getTableColumnProps('fixed')" title="状态" key="runStatus">
             <template #default="{ record }">
               <StatusTag :value="record.runStatus" type="dispatch" />
             </template>
