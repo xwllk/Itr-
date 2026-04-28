@@ -171,6 +171,8 @@ const editorOpen = ref(false);
 const editorMode = ref<'create' | 'edit' | 'copy'>('create');
 const editorActiveTab = ref<EditorStepKey>('base');
 const editorTempSavedAt = ref('');
+const editorCategoryKeyword = ref('');
+const editorCategoryExpandedKeys = ref<string[]>([]);
 const editorSidebarMode = ref<EditorSidebarMode>('ai');
 const editorCanvasMode = ref<EditorCanvasMode>('desktop');
 const editorForm = ref<TemplateItem>(createEmptyTemplate());
@@ -1124,6 +1126,62 @@ const editorCategoryTree = computed<EditorCategoryTreeNode[]>(() => {
   
   return buildCategoryTree(assetTreeNodes);
 });
+
+// 筛选分类树
+const filteredEditorCategoryTree = computed(() => {
+  const keyword = editorCategoryKeyword.value.trim().toLowerCase();
+  
+  if (!keyword) {
+    return editorCategoryTree.value;
+  }
+  
+  const filterTree = (nodes: (EditorCategoryTreeNode | EditorDatasetTreeNode)[]): (EditorCategoryTreeNode | EditorDatasetTreeNode)[] => {
+    return nodes.reduce((result, node) => {
+      if ('dataset' in node) {
+        // 数据集节点
+        const dataset = node.dataset;
+        if (dataset?.datasetName.toLowerCase().includes(keyword) || 
+            dataset?.sourceName.toLowerCase().includes(keyword)) {
+          result.push(node);
+        }
+      } else {
+        // 分类节点
+        const children = node.children ? filterTree(node.children) : [];
+        const titleMatch = node.title.toLowerCase().includes(keyword);
+        
+        if (titleMatch || children.length > 0) {
+          result.push({
+            ...node,
+            children: children.length > 0 ? children : node.children
+          });
+        }
+      }
+      return result;
+    }, [] as (EditorCategoryTreeNode | EditorDatasetTreeNode)[]);
+  };
+  
+  return filterTree(editorCategoryTree.value) as EditorCategoryTreeNode[];
+});
+
+// 收集所有需要展开的 key
+watch(filteredEditorCategoryTree, (tree) => {
+  const collectKeys = (nodes: (EditorCategoryTreeNode | EditorDatasetTreeNode)[]): string[] => {
+    return nodes.reduce((keys, node) => {
+      keys.push(node.key);
+      if (!('dataset' in node) && node.children) {
+        keys.push(...collectKeys(node.children));
+      }
+      return keys;
+    }, [] as string[]);
+  };
+  
+  editorCategoryExpandedKeys.value = collectKeys(tree);
+}, { immediate: true });
+
+// 清除分类筛选
+const clearEditorCategoryFilter = () => {
+  editorCategoryKeyword.value = '';
+};
 const editorAssetCategoryTreeData = computed(() => buildAssetCategoryTreeOptions(assetTreeNodes));
 const editorBaseFieldOptions = computed<EditorFieldOption[]>(() =>
   buildTemplateBaseFieldOptions(editorForm.value)
@@ -2396,8 +2454,12 @@ function confirmDelete(): void {
                   <strong>分类目录</strong>
                   <span>{{ datasets.length }} 个数据集</span>
                 </div>
+                <div class="asset-tree-card__toolbar">
+                  <a-input v-model:value="editorCategoryKeyword" placeholder="搜索分类或数据集" allow-clear />
+                  <a-button size="small" @click="clearEditorCategoryFilter">全部</a-button>
+                </div>
                 <div class="editor-asset-tree">
-                  <template v-for="levelOne in editorCategoryTree" :key="levelOne.key">
+                  <template v-for="levelOne in filteredEditorCategoryTree" :key="levelOne.key">
                     <details class="editor-asset-tree__node editor-asset-tree__node--level1" open>
                       <summary class="editor-asset-tree__summary editor-asset-tree__summary--level1">
                         <span class="asset-tree-node__badge asset-tree-node__badge--c1">C1</span>
