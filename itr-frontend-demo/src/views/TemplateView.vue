@@ -33,20 +33,24 @@ import {
   dataSourceFieldCatalog,
   dataSourceSampleRows,
   dataSources,
-  datasets,
+  datasets as datasetSeed,
   tasks,
   templates as templateSeed
 } from '@/mock/data';
 import type {
   AssetPath,
   AssetTreeNode,
+  DataSourceItem,
   DatasetItem,
+  FieldMapping,
+  SamplePayload,
   SampleRow,
+  SourceFieldOption,
   TemplateBlock,
   TemplateItem,
   TemplateStatus
 } from '@/types';
-import { getTableColumnProps } from '@/utils/table';
+import { getSampleColumnDisplayType, getTableColumnProps } from '@/utils/table';
 
 interface FilterState {
   keyword: string;
@@ -122,6 +126,7 @@ interface LibraryTreeNode extends AssetTreeNode {
 
 type EditorSidebarMode = 'ai' | 'binding';
 type EditorCanvasMode = 'desktop' | 'mobile' | 'raw';
+type DetailPreviewMode = 'desktop' | 'mobile';
 
 type EditorStepKey = 'base' | 'template' | 'preview';
 
@@ -138,6 +143,7 @@ interface EditorTempDraftPayload {
   activeTab: EditorStepKey;
   form: TemplateItem;
   previewSampleText: string;
+  aiDraftGenerated: boolean;
   aiAssistForm: AiAssistForm;
   imageSnapshotReady: boolean;
   aiImagePreviewUrl?: string;
@@ -146,6 +152,21 @@ interface EditorTempDraftPayload {
   aiFollowupPrompt?: string;
   aiConversation?: AiConversationMessage[];
 }
+
+interface CreateDatasetFormState {
+  datasetName: string;
+  sourceId: number;
+  assetCategoryKey: string;
+  queryMode: DatasetItem['queryMode'];
+  queryDefinition: string;
+  status: DatasetItem['status'];
+  previewPassed: boolean;
+  previewMessage: string;
+  sampleCount: number;
+  fieldMappings: FieldMapping[];
+}
+
+type CreateDatasetSampleTableRow = SampleRow & { __rowKey: string };
 
 const capabilityCards: CapabilityCard[] = [
   {
@@ -183,25 +204,23 @@ const filters = ref<FilterState>({
 });
 
 const templates = ref(templateSeed.map((item) => cloneTemplate(item)));
+const datasetLibrary = ref(datasetSeed.map((item) => cloneDataset(item)));
 const activeTemplateId = ref<number>(templates.value[0]?.id ?? 0);
 const selectedLibraryKey = ref<string>('');
 const libraryKeyword = ref('');
 const libraryExpandedKeys = ref<string[]>([]);
 const templateListCurrentPage = ref(1);
 const editorOpen = ref(false);
+const templatePreviewVisible = ref(false);
+const detailPreviewMode = ref<DetailPreviewMode>('desktop');
+const editorPreviewMode = ref<DetailPreviewMode>('desktop');
 const editorMode = ref<'create' | 'edit' | 'copy'>('create');
 const editorActiveTab = ref<EditorStepKey>('base');
 const editorTempSavedAt = ref('');
 const editorCategoryKeyword = ref('');
 const editorCategoryExpandedKeys = ref<string[]>([]);
 const createDatasetModalVisible = ref(false);
-const createDatasetForm = ref({
-  datasetName: '',
-  sourceId: 0,
-  assetCategoryKey: '',
-  queryDefinition: '',
-  status: 0
-});
+const createDatasetForm = ref<CreateDatasetFormState>(buildCreateDatasetFormState());
 const editorFieldTreeExpandedKeys = ref<string[]>([]);
 const editorFieldTab = ref<'system' | 'dataset'>('system');
 const editorSidebarMode = ref<EditorSidebarMode>('ai');
@@ -220,6 +239,7 @@ const editorPreviewHtml = ref('');
 const editorPreviewWarnings = ref<string[]>([]);
 const editorReviewHints = ref<string[]>([]);
 const editorImageSnapshotReady = ref(false);
+const editorAiDraftGenerated = ref(false);
 const aiAssistImagePreviewUrl = ref('');
 const aiAssistImageName = ref('');
 const aiAssistForm = ref<AiAssistForm>(createDefaultAiAssistForm());
@@ -265,6 +285,10 @@ function cloneTemplate(item: TemplateItem): TemplateItem {
   }
 
   return cloned;
+}
+
+function cloneDataset(item: DatasetItem): DatasetItem {
+  return JSON.parse(JSON.stringify(item)) as DatasetItem;
 }
 
 function createDefaultAiAssistForm(): AiAssistForm {
@@ -324,7 +348,7 @@ function generateTemplateCode(): string {
 }
 
 function getEnabledDatasets(): DatasetItem[] {
-  return datasets.filter((item) => item.status === 1);
+  return datasetLibrary.value.filter((item) => item.status === 1);
 }
 
 function getDatasetsByIds(datasetIds: number[]): DatasetItem[] {
@@ -445,6 +469,109 @@ function getDatasetStatusText(status: DatasetItem['status']): string {
     return '停用';
   }
   return '草稿';
+}
+
+const createDatasetSourceTypeLabels: Record<DataSourceItem['sourceType'], string> = {
+  db: 'DB',
+  api: 'API',
+  bi: 'BI'
+};
+
+const createDatasetQueryModeLabels: Record<DatasetItem['queryMode'], string> = {
+  db_sql: 'SQL 取样',
+  direct_list: '直连列表'
+};
+
+function getSourceById(sourceId: number): DataSourceItem {
+  return dataSources.find((item) => item.id === sourceId) ?? dataSources[0];
+}
+
+function getSourceFields(sourceId: number): SourceFieldOption[] {
+  return JSON.parse(JSON.stringify(dataSourceFieldCatalog[sourceId] ?? [])) as SourceFieldOption[];
+}
+
+function getSampleRows(sourceId: number): SamplePayload {
+  return JSON.parse(JSON.stringify(dataSourceSampleRows[sourceId] ?? [])) as SamplePayload;
+}
+
+function buildDbDefaultSql(sourceName: string): string {
+  return [
+    '-- 请输入用于提取样本数据的 SQL',
+    `-- 数据源：${sourceName}`,
+    'SELECT *',
+    'FROM demo_table',
+    'LIMIT 20;'
+  ].join('\n');
+}
+
+function buildDirectDefinition(source: DataSourceItem): string {
+  if (source.sourceType === 'api') {
+    return `直连 API 来源：${source.sourceName}，直接复用上游返回的列表结果。`;
+  }
+
+  return `直连 BI 来源：${source.sourceName}，直接复用上游报表或指标列表结果。`;
+}
+
+function buildPreviewMessage(dataset: Pick<DatasetItem, 'sourceType' | 'previewPassed'>): string {
+  if (dataset.sourceType === 'db') {
+    return dataset.previewPassed
+      ? 'SQL 样本已获取，当前预览为最新列表型样本。'
+      : '请先填写 SQL，再点击“获取样本”。';
+  }
+
+  if (dataset.sourceType === 'api') {
+    return 'API 直连模式无需加工，直接复用上游列表结果。';
+  }
+
+  return 'BI 直连模式无需加工，直接复用上游列表结果。';
+}
+
+function buildFieldMappings(sourceId: number): FieldMapping[] {
+  return getSourceFields(sourceId).map((field) => ({
+    originalKey: field.key,
+    displayTitle: field.title,
+    originalTitle: field.title,
+    fieldType: field.type
+  }));
+}
+
+function touchCreateDatasetPreview(
+  form: CreateDatasetFormState,
+  sourceType: DataSourceItem['sourceType'],
+  previewPassed = form.previewPassed
+): CreateDatasetFormState {
+  return {
+    ...form,
+    previewPassed,
+    previewMessage: buildPreviewMessage({ sourceType, previewPassed }),
+    sampleCount: previewPassed ? getSampleRows(form.sourceId).length : 0
+  };
+}
+
+function buildCreateDatasetFormState(
+  categoryKey = '',
+  sourceId = dataSources[0]?.id ?? 0
+): CreateDatasetFormState {
+  const source = getSourceById(sourceId);
+  const assetCategoryKey = categoryKey || getAssetCategoryKey(source.assetPath) || '';
+  const draft = {
+    datasetName:
+      source.sourceType === 'db' ? '' : `未命名${createDatasetSourceTypeLabels[source.sourceType]}数据集`,
+    sourceId: source.id,
+    assetCategoryKey,
+    queryMode: source.sourceType === 'db' ? 'db_sql' : 'direct_list',
+    queryDefinition:
+      source.sourceType === 'db'
+        ? buildDbDefaultSql(source.sourceName)
+        : buildDirectDefinition(source),
+    status: 0,
+    previewPassed: source.sourceType !== 'db',
+    previewMessage: '',
+    sampleCount: 0,
+    fieldMappings: buildFieldMappings(source.id)
+  } satisfies CreateDatasetFormState;
+
+  return touchCreateDatasetPreview(draft, source.sourceType, draft.previewPassed);
 }
 
 function buildDefaultSample(datasetIds: number[]): string {
@@ -605,10 +732,11 @@ function resetEditorRuntime(template: TemplateItem): void {
   editorPreviewWarnings.value = [];
   editorReviewHints.value = [];
   editorImageSnapshotReady.value = false;
+  editorAiDraftGenerated.value = false;
+  editorPreviewMode.value = 'desktop';
   editorSidebarMode.value = template.templateType === 'html' ? 'ai' : 'binding';
   editorCanvasMode.value = 'desktop';
-  editorAiPromptCollapsed.value =
-    template.templateType === 'html' && Boolean(template.htmlContent.trim());
+  editorAiPromptCollapsed.value = false;
   editorAiFollowupPrompt.value = '';
   editorAiOptimizing.value = false;
   editorAiConversation.value =
@@ -673,20 +801,13 @@ function handleEditorTemplateTypeChange(value: TemplateItem['templateType']): vo
   editorSidebarMode.value = value === 'html' ? 'ai' : 'binding';
   if (value !== 'html') {
     editorCanvasMode.value = 'desktop';
+    editorAiDraftGenerated.value = false;
     editorAiPromptCollapsed.value = false;
     editorAiFollowupPrompt.value = '';
     editorAiConversation.value = [];
     editorAiOptimizing.value = false;
   } else {
-    editorAiPromptCollapsed.value = Boolean(editorForm.value.htmlContent.trim());
-    if (editorForm.value.htmlContent.trim() && !editorAiConversation.value.length) {
-      editorAiConversation.value = [
-        createAiConversationMessage(
-          'assistant',
-          'HTML 草稿已存在，可以继续给我新的优化指令，我会在当前版本上继续调整。'
-        )
-      ];
-    }
+    editorAiPromptCollapsed.value = false;
   }
 
   // 当模板类型不是消息模板时，重置附件选择
@@ -1060,7 +1181,7 @@ function buildTemplateProfile(template: TemplateItem): TemplateProfile {
     sourceNames: linkedDatasets.map((item) => item.sourceName),
     referenceTaskCount: matchedTasks.length,
     runningTaskCount: matchedTasks.filter((task) => task.status === 2).length,
-    summary: `${businessDomain} · ${deliveryType} · ${linkedDatasets.length} 个数据集 · ${assetLabels.length || 0} 个资产对象`
+    summary: `${businessDomain} · ${linkedDatasets.length} 个数据集`
   };
 }
 
@@ -1115,6 +1236,9 @@ const activeTemplateFieldOptions = computed(() => [
 ]);
 const activeTemplatePreviewSample = computed(() =>
   parseSampleText(buildDefaultSample(activeTemplate.value.datasetIds))
+);
+const activeTemplatePreviewSampleText = computed(() =>
+  JSON.stringify(activeTemplatePreviewSample.value ?? {}, null, 2)
 );
 const activeTemplatePreviewHtml = computed(() =>
   buildTemplatePreviewHtml(activeTemplate.value, activeTemplatePreviewSample.value, activeTemplateFieldOptions.value)
@@ -1276,14 +1400,108 @@ const toggleFieldTreeNode = (key: string) => {
   }
 };
 
+const createDatasetActiveSource = computed<DataSourceItem | null>(() => {
+  if (!dataSources.length) {
+    return null;
+  }
+
+  return dataSources.find((item) => item.id === createDatasetForm.value.sourceId) ?? dataSources[0];
+});
+
+const createDatasetSampleRows = computed<CreateDatasetSampleTableRow[]>(() => {
+  if (!createDatasetForm.value.previewPassed || !createDatasetActiveSource.value) {
+    return [];
+  }
+
+  return getSampleRows(createDatasetForm.value.sourceId).map((row, index) => ({
+    ...row,
+    __rowKey: `create-dataset-${createDatasetForm.value.sourceId}-${index}`
+  }));
+});
+
+const createDatasetSampleColumns = computed(() =>
+  createDatasetForm.value.fieldMappings.map((item) => ({
+    title: item.displayTitle,
+    dataIndex: item.originalKey,
+    key: item.originalKey,
+    fieldType: item.fieldType
+  }))
+);
+
+const createDatasetSampleJson = computed(() =>
+  JSON.stringify(createDatasetSampleRows.value.map(({ __rowKey, ...row }) => row), null, 2)
+);
+
+const createDatasetCanSave = computed(
+  () =>
+    !createDatasetActiveSource.value ||
+    createDatasetActiveSource.value.sourceType !== 'db' ||
+    createDatasetForm.value.previewPassed
+);
+
+function handleCreateDatasetSourceChange(sourceId: number): void {
+  const source = getSourceById(sourceId);
+  const current = createDatasetForm.value;
+  const nextCategoryKey = current.assetCategoryKey || getAssetCategoryKey(source.assetPath) || '';
+  const nextDatasetName =
+    current.datasetName.trim() ||
+    (source.sourceType === 'db' ? '' : `未命名${createDatasetSourceTypeLabels[source.sourceType]}数据集`);
+  const nextDraft = {
+    ...current,
+    datasetName: nextDatasetName,
+    sourceId: source.id,
+    assetCategoryKey: nextCategoryKey,
+    queryMode: source.sourceType === 'db' ? 'db_sql' : 'direct_list',
+    queryDefinition:
+      source.sourceType === 'db'
+        ? buildDbDefaultSql(source.sourceName)
+        : buildDirectDefinition(source),
+    previewPassed: source.sourceType !== 'db',
+    previewMessage: '',
+    sampleCount: 0,
+    fieldMappings: buildFieldMappings(source.id)
+  } satisfies CreateDatasetFormState;
+
+  createDatasetForm.value = touchCreateDatasetPreview(
+    nextDraft,
+    source.sourceType,
+    nextDraft.previewPassed
+  );
+}
+
+function handleCreateDatasetQueryChange(value: string): void {
+  const source = createDatasetActiveSource.value;
+  createDatasetForm.value.queryDefinition = value;
+
+  if (!source) {
+    return;
+  }
+
+  if (source.sourceType === 'db') {
+    createDatasetForm.value = touchCreateDatasetPreview(createDatasetForm.value, source.sourceType, false);
+    return;
+  }
+
+  createDatasetForm.value = touchCreateDatasetPreview(createDatasetForm.value, source.sourceType, true);
+}
+
+function fetchCreateDatasetSamples(): void {
+  const source = createDatasetActiveSource.value;
+
+  if (!source || source.sourceType !== 'db') {
+    return;
+  }
+
+  const hasQuery = createDatasetForm.value.queryDefinition.trim().length > 0;
+  createDatasetForm.value = touchCreateDatasetPreview(
+    createDatasetForm.value,
+    source.sourceType,
+    hasQuery
+  );
+}
+
 const openCreateDatasetModal = (categoryKey?: string) => {
-  createDatasetForm.value = {
-    datasetName: '',
-    sourceId: dataSources.length > 0 ? dataSources[0].id : 0,
-    assetCategoryKey: categoryKey || '',
-    queryDefinition: '',
-    status: 0
-  };
+  createDatasetForm.value = buildCreateDatasetFormState(categoryKey);
   createDatasetModalVisible.value = true;
 };
 
@@ -1292,7 +1510,7 @@ const closeCreateDatasetModal = () => {
 };
 
 const saveCreateDataset = () => {
-  if (!createDatasetForm.value.datasetName) {
+  if (!createDatasetForm.value.datasetName.trim()) {
     message.warning('请输入数据集名称');
     return;
   }
@@ -1308,32 +1526,39 @@ const saveCreateDataset = () => {
     return;
   }
 
-  const source = dataSources.find(ds => ds.id === createDatasetForm.value.sourceId);
+  const source = createDatasetActiveSource.value;
   if (!source) {
     message.warning('请选择数据源');
     return;
   }
 
+  if (source.sourceType === 'db' && !createDatasetForm.value.previewPassed) {
+    message.warning('DB 数据源请先获取样本后再保存。');
+    return;
+  }
+
+  const nextId =
+    Math.max(0, ...datasetLibrary.value.map((item) => item.id)) + 1;
   const newDataset: DatasetItem = {
-    id: Math.max(...datasets.map(ds => ds.id)) + 1,
+    id: nextId,
     sourceId: source.id,
     sourceType: source.sourceType,
-    datasetName: createDatasetForm.value.datasetName,
+    datasetName: createDatasetForm.value.datasetName.trim(),
     sourceName: source.sourceName,
     assetPath,
-    queryMode: 'db_sql',
-    queryDefinition: createDatasetForm.value.queryDefinition,
+    queryMode: createDatasetForm.value.queryMode,
+    queryDefinition: createDatasetForm.value.queryDefinition.trim(),
     outputType: 'list',
     status: createDatasetForm.value.status,
-    previewPassed: true,
-    previewMessage: '预览成功',
+    previewPassed: createDatasetForm.value.previewPassed,
+    previewMessage: createDatasetForm.value.previewMessage,
     referenceCount: 0,
-    sampleCount: 10,
-    updateTime: new Date().toISOString().replace('T', ' ').slice(0, 19),
-    fieldMappings: []
+    sampleCount: createDatasetForm.value.sampleCount,
+    updateTime: nowString(),
+    fieldMappings: createDatasetForm.value.fieldMappings.map((item) => ({ ...item }))
   };
 
-  datasets.push(newDataset);
+  datasetLibrary.value = [newDataset, ...datasetLibrary.value];
 
   message.success('数据集新增成功');
   closeCreateDatasetModal();
@@ -1463,6 +1688,14 @@ const isEditorHtmlTemplate = computed(() => editorForm.value.templateType === 'h
 const isEditorMessageTemplate = computed(() => editorForm.value.templateType === 'rich_text');
 const editorAiDraftReady = computed(
   () => isEditorHtmlTemplate.value && Boolean(editorForm.value.htmlContent.trim())
+);
+const editorAiOptimizationReady = computed(
+  () => isEditorHtmlTemplate.value
+    && editorSidebarMode.value === 'ai'
+    && (editorAiDraftGenerated.value || (editorMode.value === 'edit' && editorAiDraftReady.value))
+);
+const editorWorkbenchHasAssistant = computed(
+  () => editorAiOptimizationReady.value
 );
 const isEditorSteppedMode = computed(
   () => editorMode.value === 'create' || editorMode.value === 'edit'
@@ -1703,6 +1936,15 @@ function openTemplateDetail(templateId: number): void {
   selectedLibraryKey.value = getDefaultTemplateTreeKey(templateId);
 }
 
+function openDetailPreview(): void {
+  detailPreviewMode.value = 'desktop';
+  templatePreviewVisible.value = true;
+}
+
+function closeDetailPreview(): void {
+  templatePreviewVisible.value = false;
+}
+
 function handleLibrarySelect(selectedKeys: Array<string | number>): void {
   const rawKey = selectedKeys[0];
   if (rawKey === undefined) {
@@ -1828,9 +2070,8 @@ function loadEditorTempDraft(): boolean {
     editorPreviewSampleText.value =
       payload.previewSampleText || buildDefaultSample(editorForm.value.datasetIds);
     editorImageSnapshotReady.value = Boolean(payload.imageSnapshotReady);
-    editorAiPromptCollapsed.value =
-      payload.aiPromptCollapsed ??
-      (editorForm.value.templateType === 'html' && Boolean(editorForm.value.htmlContent.trim()));
+    editorAiDraftGenerated.value = payload.aiDraftGenerated ?? false;
+    editorAiPromptCollapsed.value = false;
     editorAiFollowupPrompt.value = payload.aiFollowupPrompt ?? '';
     editorAiConversation.value = payload.aiConversation?.length
       ? payload.aiConversation.map((item) => ({ ...item }))
@@ -1859,8 +2100,9 @@ function saveEditorTempDraft(): void {
     savedAt: nowString(),
     activeTab: editorActiveTab.value,
     form: draft,
-    previewSampleText: editorPreviewSampleText.value,
-    aiAssistForm: { ...aiAssistForm.value },
+      previewSampleText: editorPreviewSampleText.value,
+      aiDraftGenerated: editorAiDraftGenerated.value,
+      aiAssistForm: { ...aiAssistForm.value },
     imageSnapshotReady: editorImageSnapshotReady.value,
     aiImagePreviewUrl: aiAssistImagePreviewUrl.value,
     aiImageName: aiAssistImageName.value,
@@ -2064,7 +2306,7 @@ function refreshEditorSample(): void {
 }
 
 function addDatasetToEditor(datasetId: number): void {
-  const dataset = datasets.find((item) => item.id === datasetId);
+  const dataset = datasetLibrary.value.find((item) => item.id === datasetId);
 
   if (!dataset) {
     return;
@@ -2242,7 +2484,8 @@ function generateEditorHtmlDraft(): void {
     </section>
   `.trim();
   editorCanvasMode.value = 'desktop';
-  editorAiPromptCollapsed.value = true;
+  editorAiDraftGenerated.value = true;
+  editorAiPromptCollapsed.value = false;
   editorAiFollowupPrompt.value = '';
   editorAiConversation.value = [
     createAiConversationMessage('user', aiAssistForm.value.promptText.trim()),
@@ -2369,6 +2612,11 @@ async function continueEditorHtmlOptimization(): Promise<void> {
     return;
   }
 
+  if (!editorAiOptimizationReady.value) {
+    message.warning('请先点击生成 HTML 草稿，再继续 AI 优化。');
+    return;
+  }
+
   syncRichTextContent();
 
   if (!editorForm.value.htmlContent.trim()) {
@@ -2402,7 +2650,7 @@ async function continueEditorHtmlOptimization(): Promise<void> {
     ...editorAiConversation.value,
     createAiConversationMessage('assistant', reply)
   ];
-  editorAiPromptCollapsed.value = true;
+  editorAiPromptCollapsed.value = false;
   editorAiOptimizing.value = false;
 
   if (editorCanvasMode.value !== 'raw') {
@@ -2659,10 +2907,6 @@ function confirmDelete(): void {
                 <strong>{{ activeTemplate.templateCode }}</strong>
               </article>
               <article>
-                <span>编辑能力</span>
-                <strong>富文本全模式</strong>
-              </article>
-              <article>
                 <span>引用任务</span>
                 <strong>{{ referenceTasks.length }}</strong>
               </article>
@@ -2678,6 +2922,12 @@ function confirmDelete(): void {
                   <EditOutlined />
                 </template>
                 编辑
+              </a-button>
+              <a-button @click="openDetailPreview">
+                <template #icon>
+                  <EyeOutlined />
+                </template>
+                预览
               </a-button>
               <a-button v-if="actionVisibility.canReuse" @click="duplicateTemplate">
                 <template #icon>
@@ -2704,27 +2954,12 @@ function confirmDelete(): void {
                 删除
               </a-button>
             </div>
+              <!-- <a-alert v-if="runningReferenceTasks.length" type="warning" show-icon message="当前模板被运行中任务引用，停用和删除都会受限。"
+                :description="runningReferenceTasks.map((item) => item.taskName).join('、')" /> -->
           </section>
 
           <section class="workspace-grid workspace-grid--top">
-            <a-card :bordered="false" class="glass-card" title="模板预览">
-              <div class="template-preview-panel">
-                <div class="template-preview-panel__meta">
-                  <span>当前使用默认样本数据渲染模板内容，便于快速查看实际展示效果。</span>
-                  <div class="template-preview-panel__tags">
-                    <a-tag color="blue">{{ activeProfile.businessDomain }}</a-tag>
-                    <a-tag color="gold">{{ activeProfile.deliveryType }}</a-tag>
-                    <a-tag>{{ activeProfile.sourceNames.join(' / ') || '待补齐数据源' }}</a-tag>
-                  </div>
-                </div>
-                <div class="template-preview-panel__render" v-html="activeTemplatePreviewHtml" />
-              </div>
-            </a-card>
 
-            <a-card :bordered="false" class="glass-card" title="关联资源与引用任务">
-              <a-alert v-if="runningReferenceTasks.length" type="warning" show-icon message="当前模板被运行中任务引用，停用和删除都会受限。"
-                :description="runningReferenceTasks.map((item) => item.taskName).join('、')" />
-              <div class="related-columns">
                 <div class="related-block">
                   <div class="related-block__head">
                     <strong>关联数据集</strong>
@@ -2735,15 +2970,18 @@ function confirmDelete(): void {
                       <div class="dataset-card__top">
                         <div>
                           <strong>{{ item.datasetName }}</strong>
-                          <small>{{ item.sourceName }} · {{ item.queryMode }}</small>
                         </div>
                         <StatusTag :value="item.status" type="dataset" />
                       </div>
-                      <p>{{ item.previewMessage }}</p>
+                      <p>
+                        {{ item.sourceName }} · {{ createDatasetSourceTypeLabels[item.sourceType] }} ·
+                        {{ createDatasetQueryModeLabels[item.queryMode] }}
+                      </p>
+                      <small>{{ formatAssetLabel(item.assetPath) }}</small>
+                      <em>输出 {{ item.outputType }} · 样本 {{ item.sampleCount }} 条 · {{ item.updateTime }}</em>
                       <div class="dataset-card__meta">
-                        <span>样本 {{ item.sampleCount }} 条</span>
+                        <span>{{ item.previewMessage }}</span>
                         <span>引用 {{ item.referenceCount }} 次</span>
-                        <span>更新于 {{ item.updateTime }}</span>
                       </div>
                     </article>
                     <a-empty v-if="!selectedDatasets.length" description="当前模板未绑定数据集" />
@@ -2767,8 +3005,6 @@ function confirmDelete(): void {
                     <a-empty v-if="!referenceTasks.length" description="当前模板尚未被任务引用，适合作为模板库基底继续沉淀" />
                   </div>
                 </div>
-              </div>
-            </a-card>
           </section>
         </div>
 
@@ -2849,6 +3085,59 @@ function confirmDelete(): void {
         </a-card>
       </div>
     </section>
+
+    <a-modal v-model:open="templatePreviewVisible" title="模板预览" :footer="null" :width="1120"
+      destroy-on-close @cancel="closeDetailPreview">
+      <section v-if="activeTemplate" class="template-preview-panel">
+        <div class="template-preview-panel__meta">
+          <div>
+            <strong>{{ activeTemplate.templateName }}</strong>
+            <span>{{ activeTemplate.templateCode }} · {{ getTemplateTypeLabel(activeTemplate.templateType) }}</span>
+            <span>{{ activeProfile.businessDomain }} · {{ activeProfile.deliveryType }} · 关联 {{ selectedDatasets.length }} 个数据集</span>
+          </div>
+          <div class="template-preview-panel__tags">
+            <StatusTag :value="activeTemplate.status" type="template" />
+            <a-tag v-for="item in selectedDatasets.slice(0, 3)" :key="item.id">{{ item.datasetName }}</a-tag>
+          </div>
+        </div>
+
+        <div class="editor-preview-shell">
+          <div class="editor-side-card">
+            <div class="editor-side-card__head">
+              <strong>预览样本 JSON</strong>
+              <span>默认取关联数据集首条样本</span>
+            </div>
+            <a-textarea :value="activeTemplatePreviewSampleText" :rows="16" readonly />
+          </div>
+
+          <div class="editor-side-card">
+            <div class="editor-side-card__head">
+              <strong>模板渲染结果</strong>
+              <div class="editor-preview-actions">
+                <div class="editor-preview-switch">
+                  <a-button size="small" :type="detailPreviewMode === 'desktop' ? 'primary' : 'default'"
+                    @click="detailPreviewMode = 'desktop'">
+                    电脑端预览
+                  </a-button>
+                  <a-button size="small" :type="detailPreviewMode === 'mobile' ? 'primary' : 'default'"
+                    @click="detailPreviewMode = 'mobile'">
+                    手机端预览
+                  </a-button>
+                </div>
+              </div>
+            </div>
+            <div class="editor-canvas-frame" :class="`is-${detailPreviewMode}`">
+              <div class="editor-canvas-frame__label">
+                {{ detailPreviewMode === 'mobile' ? '手机端预览' : '电脑端预览' }}
+              </div>
+              <div class="editor-preview-render" :class="`is-${detailPreviewMode}`" v-html="activeTemplatePreviewHtml" />
+            </div>
+          </div>
+        </div>
+
+        <a-alert type="info" show-icon message="详情预览基于当前模板绑定的数据集默认样本生成，可用于快速核对字段映射和渲染结果。" />
+      </section>
+    </a-modal>
 
     <a-modal v-model:open="editorOpen" :title="editorTitle" :footer="null" :closable="true" :mask-closable="false"
       width="100vw" wrap-class-name="template-editor-modal-wrap" destroy-on-close @cancel="closeEditor">
@@ -3067,7 +3356,8 @@ function confirmDelete(): void {
         </section>
 
         <section v-show="!isEditorSteppedMode || editorActiveTab === 'template'" class="editor-step-panel">
-          <div v-if="isEditorHtmlTemplate" class="editor-workbench">
+          <div v-if="isEditorHtmlTemplate" class="editor-workbench"
+            :class="{ 'editor-workbench--with-assistant': editorWorkbenchHasAssistant }">
             <section class="editor-workbench__sidebar">
               <div class="editor-panel-head">
                 <strong>模板生成工具</strong>
@@ -3079,32 +3369,11 @@ function confirmDelete(): void {
                 <a-radio-button value="binding">数据绑定</a-radio-button>
               </a-radio-group>
               <div v-show="editorSidebarMode === 'ai'" class="editor-sidebar-panel editor-sidebar-panel--ai">
-                <div v-if="editorAiDraftReady" class="editor-ai-brief">
-                  <div class="editor-ai-brief__head">
-                    <div>
-                      <strong>参考信息摘要</strong>
-                      <span>生成 HTML 后自动收起，可随时展开修改</span>
-                    </div>
-                    <a-button type="link" size="small" @click="editorAiPromptCollapsed = !editorAiPromptCollapsed">
-                      {{ editorAiPromptCollapsed ? '展开修改' : '收起摘要' }}
-                    </a-button>
+                <div class="editor-ai-source">
+                  <div v-if="editorAiDraftReady" class="editor-ai-source__hint">
+                    <strong>参考信息保持展开</strong>
+                    <span>生成草稿后可直接继续修改设计图、页面描述，右侧用于持续优化当前 HTML。</span>
                   </div>
-                  <div class="editor-ai-brief__body">
-                    <div class="editor-ai-brief__thumb">
-                      <img v-if="aiAssistImagePreviewUrl" :src="aiAssistImagePreviewUrl" alt="设计图预览" />
-                      <div v-else class="editor-ai-brief__thumb-placeholder">
-                        <PictureOutlined />
-                        <span>未上传附件</span>
-                      </div>
-                    </div>
-                    <div class="editor-ai-brief__meta">
-                      <strong>{{ aiAssistImageName || '页面参考附件' }}</strong>
-                      <p>{{ aiAssistForm.promptText || '尚未填写页面描述。' }}</p>
-                    </div>
-                  </div>
-                </div>
-
-                <div v-show="!editorAiPromptCollapsed || !editorAiDraftReady" class="editor-ai-source">
                   <div class="editor-upload-card">
                     <input ref="editorAiUploadRef" type="file" accept="image/*" class="editor-upload-card__input"
                       @change="handleEditorAiUploadChange" />
@@ -3127,42 +3396,6 @@ function confirmDelete(): void {
                     </a-form-item>
                   </a-form>
                   <a-button type="primary" block @click="generateEditorHtmlDraft">生成 HTML 草稿</a-button>
-                </div>
-
-                <div v-if="editorAiDraftReady" class="editor-ai-chat">
-                  <div class="editor-ai-chat__head">
-                    <div>
-                      <strong>AI 持续优化</strong>
-                      <span>继续描述你想调整的布局、模块、字段承载或交互区</span>
-                    </div>
-                  </div>
-                  <div class="editor-ai-chat__messages">
-                    <article v-for="item in editorAiConversation" :key="item.id" class="editor-ai-message"
-                      :class="`editor-ai-message--${item.role}`">
-                      <div class="editor-ai-message__meta">
-                        <strong>{{ item.role === 'assistant' ? 'AI 助手' : '你' }}</strong>
-                        <span>{{ item.createdAt }}</span>
-                      </div>
-                      <p>{{ item.content }}</p>
-                    </article>
-                  </div>
-                  <div class="editor-ai-chat__composer">
-                    <a-textarea v-model:value="editorAiFollowupPrompt" :rows="4"
-                      placeholder="例如：把异常明细改成更紧凑的表格区，并把处置建议放到右侧操作区" />
-                    <div class="editor-ai-chat__actions">
-                      <a-button @click="editorAiPromptCollapsed = false">修改参考信息</a-button>
-                      <a-button type="primary" :loading="editorAiOptimizing" @click="continueEditorHtmlOptimization">
-                        继续优化 HTML
-                      </a-button>
-                    </div>
-                  </div>
-                </div>
-
-                <div v-if="editorReviewHints.length" class="editor-review-hints">
-                  <strong>AI 审查提示</strong>
-                  <ul>
-                    <li v-for="hint in editorReviewHints" :key="hint">{{ hint }}</li>
-                  </ul>
                 </div>
               </div>
 
@@ -3372,43 +3605,126 @@ function confirmDelete(): void {
                 </div>
               </div>
             </section>
+
+            <section v-if="editorWorkbenchHasAssistant" class="editor-workbench__assistant">
+              <div class="editor-ai-chat">
+                <div class="editor-ai-chat__head">
+                  <div>
+                    <strong>AI 持续优化</strong>
+                    <span>继续描述你想调整的布局、模块、字段承载或交互区</span>
+                  </div>
+                </div>
+                <div class="editor-ai-chat__messages">
+                  <article v-for="item in editorAiConversation" :key="item.id" class="editor-ai-message"
+                    :class="`editor-ai-message--${item.role}`">
+                    <div class="editor-ai-message__meta">
+                      <strong>{{ item.role === 'assistant' ? 'AI 助手' : '你' }}</strong>
+                      <span>{{ item.createdAt }}</span>
+                    </div>
+                    <p>{{ item.content }}</p>
+                  </article>
+                </div>
+                <div class="editor-ai-chat__composer">
+                  <a-textarea v-model:value="editorAiFollowupPrompt" :rows="4"
+                    placeholder="例如：把异常明细改成更紧凑的表格区，并把处置建议放到右侧操作区" />
+                  <div class="editor-ai-chat__actions">
+                    <a-button type="primary" :loading="editorAiOptimizing" @click="continueEditorHtmlOptimization">
+                      继续优化 HTML
+                    </a-button>
+                  </div>
+                </div>
+              </div>
+
+              <div v-if="editorReviewHints.length" class="editor-review-hints">
+                <strong>AI 审查提示</strong>
+                <ul>
+                  <li v-for="hint in editorReviewHints" :key="hint">{{ hint }}</li>
+                </ul>
+              </div>
+            </section>
           </div>
 
           <div v-else class="editor-workbench editor-workbench--message">
             <section class="editor-workbench__sidebar">
               <div class="editor-panel-head">
                 <strong>数据绑定</strong>
-                <span>点击字段变量可插入到右侧消息正文。</span>
+                <span>参考图文卡片的字段树，点击变量可插入到右侧消息正文。</span>
               </div>
 
               <div class="editor-sidebar-panel">
                 <div class="editor-binding-panel editor-binding-panel--stacked">
-                  <div class="editor-panel-head">
-                    <strong>基础信息字段</strong>
-                    <CodeOutlined />
-                  </div>
-                  <div class="editor-field-list editor-field-list--compact">
-                    <button v-for="field in editorBaseFieldOptions" :key="field.key" type="button"
-                      class="editor-field-chip" @click="bindEditorField(field.key)">
-                      <strong>{{ field.title }}</strong>
-                      <span>{{ field.key }} · {{ field.datasetName }}</span>
-                    </button>
-                  </div>
-                </div>
+                  <a-tabs v-model:activeKey="editorFieldTab" size="small" class="editor-field-tabs">
+                    <a-tab-pane key="system" tab="系统字段">
+                      <div class="editor-field-tree editor-field-tree--no-top-group">
+                        <template v-if="editorFieldTree[0]?.children">
+                          <template v-for="child in editorFieldTree[0].children" :key="child.key">
+                            <template v-if="child.type === 'group'">
+                              <div class="editor-tree-node editor-tree-node--subgroup">
+                                <div class="editor-tree-node-header editor-tree-node-header--subgroup"
+                                  @click="toggleFieldTreeNode(child.key)">
+                                  <span class="editor-tree-node-icon"
+                                    :class="{ 'editor-tree-node-icon--expanded': editorFieldTreeExpandedKeys.includes(child.key) }">
+                                    <UnorderedListOutlined />
+                                  </span>
+                                  <span class="editor-tree-node-title">{{ child.title }}</span>
+                                  <span class="editor-tree-node-count" v-if="child.children">{{ child.children.length }}</span>
+                                </div>
+                                <div class="editor-tree-node-children"
+                                  v-show="editorFieldTreeExpandedKeys.includes(child.key)">
+                                  <template v-for="fieldNode in child.children" :key="fieldNode.key">
+                                    <button v-if="fieldNode.type === 'field' && fieldNode.field" type="button"
+                                      class="editor-field-chip" @click="bindEditorField(fieldNode.field.key)">
+                                      <strong>{{ fieldNode.field.title }}</strong>
+                                      <span>{{ fieldNode.field.key }} · {{ fieldNode.field.datasetName }}</span>
+                                    </button>
+                                  </template>
+                                </div>
+                              </div>
+                            </template>
+                            <template v-else-if="child.type === 'field' && child.field">
+                              <button type="button" class="editor-field-chip" @click="bindEditorField(child.field.key)">
+                                <strong>{{ child.field.title }}</strong>
+                                <span>{{ child.field.key }} · {{ child.field.datasetName }}</span>
+                              </button>
+                            </template>
+                          </template>
+                        </template>
+                      </div>
+                    </a-tab-pane>
 
-                <div class="editor-binding-panel editor-binding-panel--stacked">
-                  <div class="editor-panel-head">
-                    <strong>数据源字段</strong>
-                    <DatabaseOutlined />
-                  </div>
-                  <div class="editor-field-list editor-field-list--compact">
-                    <button v-for="field in editorDatasetFieldOptions" :key="field.key" type="button"
-                      class="editor-field-chip" @click="bindEditorField(field.key)">
-                      <strong>{{ field.title }}</strong>
-                      <span>{{ field.key }} · {{ field.datasetName }}</span>
-                    </button>
-                    <a-empty v-if="!editorDatasetFieldOptions.length" description="请先在上一步选择数据集" />
-                  </div>
+                    <a-tab-pane key="dataset" tab="数据集字段">
+                      <div class="editor-field-tree editor-field-tree--no-top-group">
+                        <template v-if="editorFieldTree[1]?.children">
+                          <template v-for="child in editorFieldTree[1].children" :key="child.key">
+                            <template v-if="child.type === 'group'">
+                              <div class="editor-tree-node editor-tree-node--subgroup">
+                                <div class="editor-tree-node-header editor-tree-node-header--subgroup"
+                                  @click="toggleFieldTreeNode(child.key)">
+                                  <span class="editor-tree-node-icon"
+                                    :class="{ 'editor-tree-node-icon--expanded': editorFieldTreeExpandedKeys.includes(child.key) }">
+                                    <UnorderedListOutlined />
+                                  </span>
+                                  <span class="editor-tree-node-title">{{ child.title }}</span>
+                                  <span class="editor-tree-node-count" v-if="child.children">{{ child.children.length }}</span>
+                                </div>
+                                <div class="editor-tree-node-children"
+                                  v-show="editorFieldTreeExpandedKeys.includes(child.key)">
+                                  <template v-for="fieldNode in child.children" :key="fieldNode.key">
+                                    <button v-if="fieldNode.type === 'field' && fieldNode.field" type="button"
+                                      class="editor-field-chip" @click="bindEditorField(fieldNode.field.key)">
+                                      <strong>{{ fieldNode.field.title }}</strong>
+                                      <span>{{ fieldNode.field.key }} · {{ fieldNode.field.datasetName }}</span>
+                                    </button>
+                                  </template>
+                                </div>
+                              </div>
+                            </template>
+                          </template>
+                        </template>
+                        <a-empty v-if="!editorFieldTree[1]?.children?.length" description="请先在上一步选择数据集" />
+                      </div>
+                    </a-tab-pane>
+                  </a-tabs>
                 </div>
               </div>
             </section>
@@ -3448,15 +3764,32 @@ function confirmDelete(): void {
             <section class="editor-render-panel">
               <div class="editor-panel-head">
                 <strong>渲染结果</strong>
-                <a-button @click="downloadPreviewImage">
-                  <template #icon>
-                    <DownloadOutlined />
-                  </template>
-                  下载图片
-                </a-button>
+                <div class="editor-preview-actions">
+                  <div class="editor-preview-switch">
+                    <a-button size="small" :type="editorPreviewMode === 'desktop' ? 'primary' : 'default'"
+                      @click="editorPreviewMode = 'desktop'">
+                      电脑端预览
+                    </a-button>
+                    <a-button size="small" :type="editorPreviewMode === 'mobile' ? 'primary' : 'default'"
+                      @click="editorPreviewMode = 'mobile'">
+                      手机端预览
+                    </a-button>
+                  </div>
+                  <a-button size="small" class="editor-preview-actions__download" @click="downloadPreviewImage">
+                    <template #icon>
+                      <DownloadOutlined />
+                    </template>
+                    下载图片
+                  </a-button>
+                </div>
               </div>
-              <div v-if="editorPreviewHtml" ref="editorPreviewRenderRef" class="editor-preview-render"
-                v-html="editorPreviewHtml" />
+              <div v-if="editorPreviewHtml" class="editor-canvas-frame" :class="`is-${editorPreviewMode}`">
+                <div class="editor-canvas-frame__label">
+                  {{ editorPreviewMode === 'mobile' ? '手机端预览' : '电脑端预览' }}
+                </div>
+                <div ref="editorPreviewRenderRef" class="editor-preview-render" :class="`is-${editorPreviewMode}`"
+                  v-html="editorPreviewHtml" />
+              </div>
               <a-empty v-else description="执行预览后在这里查看渲染结果" />
             </section>
           </div>
@@ -3473,33 +3806,107 @@ function confirmDelete(): void {
     </a-modal>
 
     <!-- 新增数据集弹窗 -->
-    <a-modal v-model:open="createDatasetModalVisible" title="新增数据集" :width="600" ok-text="确认" cancel-text="取消"
-      @ok="saveCreateDataset" @cancel="closeCreateDatasetModal">
-      <a-form layout="vertical">
-        <a-form-item label="数据集名称" required>
-          <a-input v-model:value="createDatasetForm.datasetName" placeholder="请输入数据集名称" />
-        </a-form-item>
-        <a-form-item label="分类目录" required>
-          <a-tree-select v-model:value="createDatasetForm.assetCategoryKey" :tree-data="editorAssetCategoryTreeData"
-            placeholder="请选择分类（C3级别）" tree-default-expand-all allow-clear style="width: 100%" />
-        </a-form-item>
-        <a-form-item label="数据源" required>
-          <a-select v-model:value="createDatasetForm.sourceId" placeholder="请选择数据源" style="width: 100%">
-            <a-select-option v-for="source in dataSources" :key="source.id" :value="source.id">
-              {{ source.sourceName }} ({{ source.sourceType }})
-            </a-select-option>
-          </a-select>
-        </a-form-item>
-        <a-form-item label="查询定义">
-          <a-textarea v-model:value="createDatasetForm.queryDefinition" placeholder="请输入查询定义（如 SQL 查询语句）" :rows="4" />
-        </a-form-item>
-        <a-form-item label="状态">
-          <a-radio-group v-model:value="createDatasetForm.status">
-            <a-radio :value="0">草稿</a-radio>
-            <a-radio :value="1">启用</a-radio>
-          </a-radio-group>
-        </a-form-item>
-      </a-form>
+    <a-modal v-model:open="createDatasetModalVisible" title="新增数据集" :width="1240" ok-text="确认保存"
+      cancel-text="取消" :ok-button-props="{ disabled: !createDatasetCanSave }" @ok="saveCreateDataset"
+      @cancel="closeCreateDatasetModal">
+      <a-alert
+        :message="createDatasetActiveSource?.sourceType === 'db'
+          ? 'DB 数据源需要先获取样本，确认字段和列表预览后才能保存。'
+          : '直连型数据源会自动带出列表样本，可直接检查字段映射和预览效果。'"
+        type="info" show-icon class="create-dataset-modal__alert" />
+      <div class="create-dataset-modal__grid">
+        <a-card title="数据集配置" :bordered="false" class="create-dataset-modal__card">
+          <a-form layout="vertical">
+            <div class="create-dataset-modal__form-grid">
+              <a-form-item label="数据集名称" required>
+                <a-input v-model:value="createDatasetForm.datasetName" placeholder="请输入数据集名称" />
+              </a-form-item>
+              <a-form-item label="状态">
+                <a-radio-group v-model:value="createDatasetForm.status">
+                  <a-radio :value="0">草稿</a-radio>
+                  <a-radio :value="1">启用</a-radio>
+                </a-radio-group>
+              </a-form-item>
+              <a-form-item label="分类目录" required>
+                <a-tree-select v-model:value="createDatasetForm.assetCategoryKey"
+                  :tree-data="editorAssetCategoryTreeData" placeholder="请选择分类（C3级别）" tree-default-expand-all
+                  allow-clear style="width: 100%" />
+              </a-form-item>
+              <a-form-item label="数据源" required>
+                <a-select :value="createDatasetForm.sourceId" placeholder="请选择数据源" style="width: 100%"
+                  @update:value="handleCreateDatasetSourceChange">
+                  <a-select-option v-for="source in dataSources" :key="source.id" :value="source.id">
+                    {{ source.sourceName }} ({{ createDatasetSourceTypeLabels[source.sourceType] }})
+                  </a-select-option>
+                </a-select>
+              </a-form-item>
+            </div>
+
+            <div class="create-dataset-modal__summary">
+              <div>
+                <span>取样模式</span>
+                <strong>{{ createDatasetQueryModeLabels[createDatasetForm.queryMode] }}</strong>
+              </div>
+              <div>
+                <span>预览状态</span>
+                <strong>{{ createDatasetForm.previewPassed ? '已获取样本' : '待获取样本' }}</strong>
+              </div>
+              <div>
+                <span>样本数量</span>
+                <strong>{{ createDatasetForm.sampleCount }} 条</strong>
+              </div>
+              <div>
+                <span>来源类型</span>
+                <strong>{{ createDatasetActiveSource ? createDatasetSourceTypeLabels[createDatasetActiveSource.sourceType] : '-' }}</strong>
+              </div>
+            </div>
+
+            <div class="create-dataset-modal__detail-stack">
+              <a-card v-if="createDatasetActiveSource?.sourceType === 'db'" title="SQL 配置" size="small">
+                <div class="create-dataset-modal__stack">
+                  <a-alert message="当前数据源为 DB，必须填写 SQL 并获取样本。" type="info" show-icon />
+                  <a-textarea :value="createDatasetForm.queryDefinition" :rows="10"
+                    placeholder="请输入用于提取样本数据的 SQL" @update:value="handleCreateDatasetQueryChange" />
+                  <div class="create-dataset-modal__inline-actions">
+                    <a-button type="primary" @click="fetchCreateDatasetSamples">获取样本</a-button>
+                    <span>{{ createDatasetForm.previewMessage }}</span>
+                  </div>
+                </div>
+              </a-card>
+
+              <a-card v-else title="直连来源说明" size="small">
+                <div class="create-dataset-modal__stack">
+                  <a-alert :message="createDatasetForm.previewMessage" type="success" show-icon />
+                  <a-textarea :value="createDatasetForm.queryDefinition" :rows="6"
+                    placeholder="直连数据源会自动带出上游取数说明" @update:value="handleCreateDatasetQueryChange" />
+                </div>
+              </a-card>
+            </div>
+          </a-form>
+        </a-card>
+
+        <a-card title="样本列表预览" :bordered="false" class="create-dataset-modal__card">
+          <a-alert :message="createDatasetForm.previewMessage"
+            :type="createDatasetForm.previewPassed ? 'success' : 'warning'" show-icon class="create-dataset-modal__alert" />
+          <a-tabs>
+            <a-tab-pane key="sample-table" tab="列表预览">
+              <a-table :data-source="createDatasetSampleRows" :pagination="false"
+                :locale="{ emptyText: '当前暂无可预览样本' }" row-key="__rowKey" :scroll="{ x: 720 }">
+                <a-table-column v-for="column in createDatasetSampleColumns" :key="column.key"
+                  :title="column.title" :data-index="column.key"
+                  v-bind="getTableColumnProps(getSampleColumnDisplayType(column.fieldType))">
+                  <template #default="{ text }">
+                    <span class="sample-table-cell">{{ text ?? '-' }}</span>
+                  </template>
+                </a-table-column>
+              </a-table>
+            </a-tab-pane>
+            <a-tab-pane key="sample-json" tab="JSON 预览">
+              <a-textarea :value="createDatasetSampleJson" :rows="16" readonly />
+            </a-tab-pane>
+          </a-tabs>
+        </a-card>
+      </div>
     </a-modal>
   </div>
 </template>
@@ -3820,7 +4227,13 @@ function confirmDelete(): void {
   gap: 8px;
 }
 
-.dataset-card,
+.dataset-card {
+  padding: 16px;
+  border: 1px solid #d6e0ea;
+  border-radius: 18px;
+  background: #f9fbfd;
+}
+
 .task-card,
 .render-rule-box {
   padding: 10px 12px;
@@ -3934,7 +4347,7 @@ function confirmDelete(): void {
 
 .workspace-banner {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(310px, 360px) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(310px, 600px) auto;
   gap: 12px;
   align-items: center;
   padding: 14px;
@@ -3961,7 +4374,7 @@ function confirmDelete(): void {
 
 .workspace-banner__metrics {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -3973,7 +4386,7 @@ function confirmDelete(): void {
 
 .workspace-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(320px, 0.9fr);
+  grid-template-columns: minmax(320px, 1fr) minmax(320px, 1fr);
   gap: 12px;
 }
 
@@ -4595,8 +5008,19 @@ function confirmDelete(): void {
   align-items: stretch;
 }
 
+.editor-workbench--with-assistant {
+  grid-template-columns: minmax(260px, 0.32fr) minmax(0, 1fr) minmax(280px, 0.38fr);
+  align-items: start;
+}
+
 .editor-workbench__sidebar,
 .editor-workbench__canvas {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.editor-workbench__assistant {
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -4613,10 +5037,38 @@ function confirmDelete(): void {
   background: #fbfdff;
 }
 
-.editor-preview-switch {
+.editor-preview-actions {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
   gap: 8px;
+  flex-wrap: wrap;
+}
+
+.editor-preview-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid rgba(23, 107, 248, 0.14);
+  border-radius: 999px;
+  background: linear-gradient(180deg, #f7fbff, #eef5ff);
+}
+
+:deep(.editor-preview-switch .ant-btn) {
+  border-radius: 999px;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+:deep(.editor-preview-switch .ant-btn-default) {
+  background: transparent;
+  color: #63758d;
+}
+
+.editor-preview-actions__download {
+  border-color: rgba(23, 107, 248, 0.16);
+  background: #fff;
 }
 
 .editor-upload-card {
@@ -4691,6 +5143,26 @@ function confirmDelete(): void {
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.88),
     0 10px 24px rgba(20, 36, 62, 0.04);
+}
+
+.editor-ai-source__hint {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid rgba(23, 107, 248, 0.16);
+  border-radius: 8px;
+  background: linear-gradient(180deg, #f7fbff, #eef5ff);
+}
+
+.editor-ai-source__hint strong {
+  color: var(--tpl-ink);
+}
+
+.editor-ai-source__hint span {
+  color: #63758d;
+  font-size: 12px;
+  line-height: 1.6;
 }
 
 .editor-ai-brief {
@@ -5124,6 +5596,11 @@ function confirmDelete(): void {
   background: linear-gradient(180deg, #fff, #f7fbff);
 }
 
+.editor-canvas-frame.is-mobile .editor-preview-render {
+  max-width: 390px;
+  margin: 0 auto;
+}
+
 :deep(.editor-preview-content-shell) {
   min-height: 332px;
 }
@@ -5326,11 +5803,27 @@ function confirmDelete(): void {
   color: #79879c;
 }
 
+.dataset-card p {
+  margin: 8px 0 4px;
+  color: #617286;
+}
+
+.dataset-card small,
+.dataset-card em {
+  display: block;
+  color: #8091a7;
+  font-style: normal;
+}
+
+.dataset-card em {
+  margin-top: 4px;
+}
+
 .dataset-card__meta {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
-  margin-top: 8px;
+  margin-top: 10px;
 }
 
 .dataset-card p,
@@ -5353,6 +5846,70 @@ function confirmDelete(): void {
   background: rgba(191, 91, 42, 0.1);
   color: #8a4421;
   border-radius: 10px;
+}
+
+.create-dataset-modal__alert {
+  margin-bottom: 16px;
+}
+
+.create-dataset-modal__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 16px;
+}
+
+.create-dataset-modal__card {
+  background: linear-gradient(180deg, #fff, #f8fbff);
+}
+
+.create-dataset-modal__form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 16px;
+}
+
+.create-dataset-modal__summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.create-dataset-modal__summary div {
+  padding: 12px 14px;
+  border: 1px solid rgba(20, 36, 62, 0.08);
+  border-radius: 10px;
+  background: #f7fafc;
+}
+
+.create-dataset-modal__summary span {
+  display: block;
+  margin-bottom: 6px;
+  color: #728197;
+  font-size: 12px;
+}
+
+.create-dataset-modal__summary strong {
+  color: var(--tpl-ink);
+}
+
+.create-dataset-modal__detail-stack,
+.create-dataset-modal__stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.create-dataset-modal__inline-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #607089;
+}
+
+.sample-table-cell {
+  display: inline-block;
+  min-width: 100%;
 }
 
 @media (max-width: 1600px) {
@@ -5386,6 +5943,7 @@ function confirmDelete(): void {
   .editor-field-list,
   .editor-builder-shell,
   .editor-workbench,
+  .create-dataset-modal__grid,
   .editor-preview-shell {
     grid-template-columns: 1fr;
     overflow: visible;
@@ -5414,6 +5972,8 @@ function confirmDelete(): void {
   .editor-step-shortcuts,
   .toolbar-grid,
   .profile-matrix,
+  .create-dataset-modal__form-grid,
+  .create-dataset-modal__summary,
   .workspace-banner__metrics,
   :deep(.ai-modal-template__metrics),
   :deep(.ai-modal-template__content),
@@ -5457,6 +6017,11 @@ function confirmDelete(): void {
   .editor-ai-chat__actions {
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .create-dataset-modal__inline-actions {
+    flex-direction: column;
+    align-items: flex-start;
   }
 }
 </style>

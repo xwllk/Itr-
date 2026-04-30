@@ -18,6 +18,8 @@ import type { AnomalyItem, DispatchRunItem, InboxMessageItem, MessageRecordItem,
 
 type MonitorLane = 'running' | 'abnormal' | 'timeout' | 'unread';
 type RecordState = 'ok' | 'risk' | 'pending';
+type TrendDimension = 'day' | 'week' | 'month';
+type TrendPoint = [string, number, number, number];
 
 interface TaskActionRecord {
   id: string;
@@ -62,9 +64,21 @@ const router = useRouter();
 
 const statusDrawerOpen = ref(false);
 const activeLane = ref<MonitorLane>('abnormal');
+const activeTrendDimension = ref<TrendDimension>('day');
 
-const latestTrendPoint = trendSeries[trendSeries.length - 1] ?? ['-', 0, 0, 0];
-const previousTrendPoint = trendSeries[trendSeries.length - 2] ?? latestTrendPoint;
+const trendDimensionOptions = [
+  { label: '日', value: 'day' as const },
+  { label: '周', value: 'week' as const },
+  { label: '月', value: 'month' as const }
+];
+
+const trendDimensionLabels: Record<TrendDimension, string> = {
+  day: '日',
+  week: '周',
+  month: '月'
+};
+
+const trendReferenceYear = 2026;
 
 function parseRate(value: string) {
   return Number.parseFloat(value.replace('%', '')) || 0;
@@ -113,13 +127,14 @@ function matchInboxToTask(taskName: string) {
 
 function formatDelta(current: number, previous: number, unit = '') {
   const delta = current - previous;
+  const normalizedDelta = Number.isInteger(delta) ? delta : Number(delta.toFixed(1));
 
-  if (delta === 0) {
+  if (normalizedDelta === 0) {
     return `较上一周期持平${unit}`;
   }
 
-  const prefix = delta > 0 ? '+' : '';
-  return `较上一周期 ${prefix}${delta}${unit}`;
+  const prefix = normalizedDelta > 0 ? '+' : '';
+  return `较上一周期 ${prefix}${normalizedDelta}${unit}`;
 }
 
 function formatPercent(value: number) {
@@ -145,6 +160,97 @@ function resolveReadRecordState(readStatus: InboxMessageItem['readStatus']): Rec
 function resolveAnomalyRecordState(detectStatus: AnomalyItem['detectStatus']): RecordState {
   return detectStatus === 2 ? 'risk' : 'ok';
 }
+
+function parseTrendDate(label: string) {
+  const [month, day] = label.split('-').map((item) => Number(item));
+  return new Date(trendReferenceYear, (month || 1) - 1, day || 1);
+}
+
+function getIsoWeekNumber(date: Date) {
+  const utcDate = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const dayNumber = utcDate.getUTCDay() || 7;
+
+  utcDate.setUTCDate(utcDate.getUTCDate() + 4 - dayNumber);
+
+  const yearStart = new Date(Date.UTC(utcDate.getUTCFullYear(), 0, 1));
+  return Math.ceil(((utcDate.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+}
+
+function aggregateTrendSeriesByDimension(points: TrendPoint[], dimension: TrendDimension): TrendPoint[] {
+  if (dimension === 'day') {
+    return points;
+  }
+
+  const grouped = new Map<
+    string,
+    {
+      successRateSum: number;
+      alertCount: number;
+      closedLoopCount: number;
+      count: number;
+      date: Date;
+    }
+  >();
+
+  points.forEach((point) => {
+    const date = parseTrendDate(point[0]);
+    const groupKey =
+      dimension === 'week'
+        ? `${date.getFullYear()}-W${String(getIsoWeekNumber(date)).padStart(2, '0')}`
+        : `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+    const current = grouped.get(groupKey);
+
+    if (current) {
+      current.successRateSum += point[1];
+      current.alertCount += point[2];
+      current.closedLoopCount += point[3];
+      current.count += 1;
+      current.date = date;
+      return;
+    }
+
+    grouped.set(groupKey, {
+      successRateSum: point[1],
+      alertCount: point[2],
+      closedLoopCount: point[3],
+      count: 1,
+      date
+    });
+  });
+
+  return [...grouped.entries()].map(([groupKey, groupValue]) => {
+    const label =
+      dimension === 'week'
+        ? `W${groupKey.split('-W')[1]}`
+        : `${groupValue.date.getMonth() + 1}月`;
+
+    return [
+      label,
+      Number((groupValue.successRateSum / groupValue.count).toFixed(1)),
+      groupValue.alertCount,
+      groupValue.closedLoopCount
+    ];
+  });
+}
+
+const trendSeriesByDimension = computed<Record<TrendDimension, TrendPoint[]>>(() => ({
+  day: trendSeries,
+  week: aggregateTrendSeriesByDimension(trendSeries, 'week'),
+  month: aggregateTrendSeriesByDimension(trendSeries, 'month')
+}));
+
+const activeTrendSeries = computed(() => trendSeriesByDimension.value[activeTrendDimension.value]);
+const latestTrendPoint = computed<TrendPoint>(() => {
+  const series = activeTrendSeries.value;
+  return series[series.length - 1] ?? ['-', 0, 0, 0];
+});
+const previousTrendPoint = computed<TrendPoint>(() => {
+  const series = activeTrendSeries.value;
+  return series[series.length - 2] ?? latestTrendPoint.value;
+});
+const trendRangeSummary = computed(
+  () => `按${trendDimensionLabels[activeTrendDimension.value]}维度查看最近 ${activeTrendSeries.value.length} 个周期表现`
+);
 
 const taskMonitorCards = computed<TaskMonitorCard[]>(() =>
   tasks
@@ -299,14 +405,8 @@ const overviewCards = computed(() => [
   {
     label: '平均推送成功率',
     value: formatPercent(avgSuccessRate.value),
-    helper: formatDelta(latestTrendPoint[1], previousTrendPoint[1], '%'),
+    helper: formatDelta(latestTrendPoint.value[1], previousTrendPoint.value[1], '%'),
     accent: 'emerald'
-  },
-  {
-    label: '消息阅读完成率',
-    value: `${readCompletionRate.value}%`,
-    helper: `${inboxMessages.filter((item) => item.readStatus === 'unread').length} 条消息待阅读`,
-    accent: 'green'
   }
 ]);
 
@@ -331,18 +431,18 @@ const pushBoardCards = computed(() => [
 const trendSignals = computed(() => [
   {
     title: '推送成功率波动',
-    value: `${latestTrendPoint[1]}%`,
-    note: formatDelta(latestTrendPoint[1], previousTrendPoint[1], '%')
+    value: `${latestTrendPoint.value[1]}%`,
+    note: formatDelta(latestTrendPoint.value[1], previousTrendPoint.value[1], '%')
   },
   {
     title: '告警数量波动',
-    value: String(latestTrendPoint[2]),
-    note: formatDelta(latestTrendPoint[2], previousTrendPoint[2], ' 条')
+    value: String(latestTrendPoint.value[2]),
+    note: formatDelta(latestTrendPoint.value[2], previousTrendPoint.value[2], ' 条')
   },
   {
     title: '闭环处置完成',
-    value: String(latestTrendPoint[3]),
-    note: formatDelta(latestTrendPoint[3], previousTrendPoint[3], ' 条')
+    value: String(latestTrendPoint.value[3]),
+    note: formatDelta(latestTrendPoint.value[3], previousTrendPoint.value[3], ' 条')
   }
 ]);
 
@@ -448,10 +548,17 @@ function openLaneDrawer(lane: MonitorLane) {
     <section class="content-grid">
       <a-card :bordered="false" class="glass-card board-panel">
         <template #title>
-          <div class="panel-heading">
-            <div>
+          <div class="panel-heading panel-heading--between">
+            <div class="trend-caption">
               <strong>推送大盘与趋势分析</strong>
+              <p>{{ trendRangeSummary }}</p>
             </div>
+            <a-segmented
+              v-model:value="activeTrendDimension"
+              :options="trendDimensionOptions"
+              size="small"
+              class="trend-dimension-control"
+            />
           </div>
         </template>
 
@@ -463,7 +570,7 @@ function openLaneDrawer(lane: MonitorLane) {
           </article>
         </div> -->
 
-        <TrendChart :series="trendSeries" />
+        <TrendChart :series="activeTrendSeries" />
 
         <div class="signal-grid">
           <article v-for="item in trendSignals" :key="item.title" class="signal-card">
@@ -624,7 +731,7 @@ function openLaneDrawer(lane: MonitorLane) {
 }
 
 .overview-grid {
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
 .overview-card,
@@ -718,6 +825,27 @@ function openLaneDrawer(lane: MonitorLane) {
 .panel-heading {
   display: flex;
   align-items: center;
+}
+
+.panel-heading--between {
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.trend-caption {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.trend-caption p {
+  margin: 0;
+  color: #72839a;
+  font-size: 12px;
+}
+
+.trend-dimension-control {
+  flex-shrink: 0;
 }
 
 .panel-extra {
@@ -842,6 +970,11 @@ function openLaneDrawer(lane: MonitorLane) {
   .board-summary,
   .signal-grid {
     grid-template-columns: 1fr;
+  }
+
+  .panel-heading--between {
+    align-items: flex-start;
+    flex-direction: column;
   }
 
   .drawer-task__head {

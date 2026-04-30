@@ -7,6 +7,8 @@ import DatasetView from '@/views/DatasetView.vue';
 import ChannelView from '@/views/ChannelView.vue';
 import TemplateView from '@/views/TemplateView.vue';
 import TaskView from '@/views/TaskView.vue';
+import TaskInstanceView from '@/views/TaskInstanceView.vue';
+import MessagePushRecordView from '@/views/MessagePushRecordView.vue';
 import DispatchView from '@/views/DispatchView.vue';
 import DataMonitorView from '@/views/DataMonitorView.vue';
 import AnomalyView from '@/views/AnomalyView.vue';
@@ -70,6 +72,22 @@ const router = createRouter({
           component: TaskView,
           meta: {
             title: '推送任务管理'
+          }
+        },
+        {
+          path: 'task-instances',
+          name: 'task-instances',
+          component: TaskInstanceView,
+          meta: {
+            title: '任务实例列表'
+          }
+        },
+        {
+          path: 'message-push-records',
+          name: 'message-push-records',
+          component: MessagePushRecordView,
+          meta: {
+            title: '消息推送记录'
           }
         },
         {

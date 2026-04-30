@@ -15,7 +15,8 @@ import {
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   MonitorOutlined,
-  NotificationOutlined
+  NotificationOutlined,
+  ThunderboltOutlined
 } from '@ant-design/icons-vue';
 import { computed, h } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -46,7 +47,9 @@ const menuGroups = [
     label: '模版任务管理',
     items: [
       { key: '/templates', icon: NotificationOutlined, label: '内容模板库' },
-      { key: '/tasks', icon: DeploymentUnitOutlined, label: '推送任务管理' }
+      { key: '/tasks', icon: DeploymentUnitOutlined, label: '推送任务管理' },
+      { key: '/task-instances', icon: ControlOutlined, label: '任务实例列表' },
+      { key: '/message-push-records', icon: ThunderboltOutlined, label: '消息推送记录' }
     ]
   },
   // {

@@ -6,7 +6,7 @@ import { useRouter } from 'vue-router';
 import TrendChart from '@/components/TrendChart.vue';
 import { trendSeries } from '@/mock/data';
 
-type MonitorState = 'running' | 'abnormal' | 'timeout' | 'completed';
+type MonitorState = 'running' | 'abnormal' | 'completed';
 type ControlState = 'active' | 'paused';
 type TaskFilter = 'all' | MonitorState;
 type LogLevel = 'info' | 'success' | 'warn' | 'error';
@@ -25,6 +25,16 @@ interface DispositionItem {
   operator: string;
   action: string;
   result: string;
+}
+
+interface PushRecordItem {
+  id: string;
+  time: string;
+  channel: 'feishu' | 'portal' | 'mail' | 'sms';
+  receiver: string;
+  content: string;
+  status: 'success' | 'sending' | 'fail';
+  event: string;
 }
 
 interface ItrMonitorTask {
@@ -48,10 +58,8 @@ interface ItrMonitorTask {
   latestSnapshot: string;
   exceptionReason: string;
   successRate: number;
-  readRate: number;
   pushCount: number;
   successPushCount: number;
-  unreadCount: number;
   timeoutCount: number;
   exceptionCount: number;
   completedCount: number;
@@ -60,6 +68,7 @@ interface ItrMonitorTask {
   logs: TaskLogItem[];
   reasons: string[];
   records: DispositionItem[];
+  pushRecords: PushRecordItem[];
 }
 
 const router = useRouter();
@@ -67,15 +76,13 @@ const router = useRouter();
 const stateLabels: Record<MonitorState, string> = {
   running: '运行中',
   abnormal: '异常',
-  timeout: '已超时',
   completed: '已完成'
 };
 
 const stateDescriptions: Record<MonitorState, string> = {
   running: '实时关注调度日志与执行链路，支持快速暂停或人工补跑。',
   abnormal: '优先查看异常原因、失败步骤和最近处置记录，避免告警持续扩大。',
-  timeout: '重点关注超时任务的催办进展与处置闭环，防止 SLA 失控。',
-  completed: '查看任务成功闭环结果、消息阅读情况和最终处置留痕。'
+  completed: '查看任务成功闭环结果、推送回执和最终处置留痕。'
 };
 
 const logLevelLabels: Record<LogLevel, string> = {
@@ -83,6 +90,25 @@ const logLevelLabels: Record<LogLevel, string> = {
   success: '成功回执',
   warn: '提醒信息',
   error: '异常告警'
+};
+
+const pushChannelLabels: Record<PushRecordItem['channel'], string> = {
+  feishu: '飞书',
+  portal: '门户待办',
+  mail: '邮件',
+  sms: '短信'
+};
+
+const pushStatusLabels: Record<PushRecordItem['status'], string> = {
+  success: '成功',
+  sending: '推送中',
+  fail: '失败'
+};
+
+const pushStatusColors: Record<PushRecordItem['status'], string> = {
+  success: 'success',
+  sending: 'processing',
+  fail: 'error'
 };
 
 const initialMonitorTasks: ItrMonitorTask[] = [
@@ -107,10 +133,8 @@ const initialMonitorTasks: ItrMonitorTask[] = [
     latestSnapshot: '焊装二线告警率 9.6%，门户待办已推送到厂长工作台',
     exceptionReason: '无',
     successRate: 98.6,
-    readRate: 84,
     pushCount: 126,
     successPushCount: 124,
-    unreadCount: 3,
     timeoutCount: 0,
     exceptionCount: 0,
     completedCount: 21,
@@ -158,6 +182,26 @@ const initialMonitorTasks: ItrMonitorTask[] = [
         action: '群消息推送',
         result: '飞书群与门户双通道推送全部成功'
       }
+    ],
+    pushRecords: [
+      {
+        id: '91001-push-1',
+        time: '2026-04-27 15:37',
+        channel: 'portal',
+        receiver: '厂长工作台',
+        content: '焊装二线告警率 9.6%，请确认异常处置负责人和闭环时限。',
+        status: 'success',
+        event: '门户待办创建'
+      },
+      {
+        id: '91001-push-2',
+        time: '2026-04-27 15:36',
+        channel: 'feishu',
+        receiver: '制造部值班群',
+        content: '生产异常日报已推送，包含 4 条重点产线异常和升级建议。',
+        status: 'success',
+        event: '群消息通知'
+      }
     ]
   },
   {
@@ -181,10 +225,8 @@ const initialMonitorTasks: ItrMonitorTask[] = [
     latestSnapshot: '邮件正文生成完成，但 PPT 附件导出失败，重试仍未恢复',
     exceptionReason: '附件渲染服务返回文件大小校验失败，补发队列已生成。',
     successRate: 91.4,
-    readRate: 63,
     pushCount: 48,
     successPushCount: 43,
-    unreadCount: 5,
     timeoutCount: 0,
     exceptionCount: 3,
     completedCount: 7,
@@ -225,13 +267,24 @@ const initialMonitorTasks: ItrMonitorTask[] = [
         action: '生成补发队列',
         result: '已创建邮件补发记录并通知运营组'
       }
+    ],
+    pushRecords: [
+      {
+        id: '91002-push-1',
+        time: '2026-04-27 09:04',
+        channel: 'mail',
+        receiver: '运营管理邮箱组',
+        content: '售后满意度周报正文已生成，附件导出失败等待补发。',
+        status: 'fail',
+        event: '邮件附件推送'
+      }
     ]
   },
   {
     id: 91003,
     taskCode: 'ITR-MON-91003',
     taskName: '供应商交期预警超时催办',
-    state: 'timeout',
+    state: 'abnormal',
     controlState: 'active',
     owner: '王琳',
     dutyGroup: '供应链协同组',
@@ -248,10 +301,8 @@ const initialMonitorTasks: ItrMonitorTask[] = [
     latestSnapshot: '南京供应商交期预警已催办 2 次，门户待办仍为处理中',
     exceptionReason: '待办响应超时，短信渠道因签名停用未能发出升级提醒。',
     successRate: 87.2,
-    readRate: 56,
     pushCount: 74,
     successPushCount: 64,
-    unreadCount: 8,
     timeoutCount: 4,
     exceptionCount: 1,
     completedCount: 11,
@@ -292,6 +343,26 @@ const initialMonitorTasks: ItrMonitorTask[] = [
         action: '自动催办',
         result: '门户待办转为催办状态，但短信升级失败'
       }
+    ],
+    pushRecords: [
+      {
+        id: '91003-push-1',
+        time: '2026-04-27 13:40',
+        channel: 'portal',
+        receiver: '供应商经理待办',
+        content: '南京供应商交期预警已超 SLA，请 30 分钟内回填处置结果。',
+        status: 'success',
+        event: '超时催办'
+      },
+      {
+        id: '91003-push-2',
+        time: '2026-04-27 14:05',
+        channel: 'sms',
+        receiver: '供应链值班经理',
+        content: '供应商交期预警升级提醒发送失败，短信签名当前不可用。',
+        status: 'fail',
+        event: '升级提醒'
+      }
     ]
   },
   {
@@ -312,13 +383,11 @@ const initialMonitorTasks: ItrMonitorTask[] = [
     lastTriggerTime: '2026-04-27 11:10',
     lastDuration: '58秒',
     currentPhase: '本轮已完成归档，等待下一次汇总',
-    latestSnapshot: '12 条客诉工单全部回填处置结果，消息阅读率达 100%',
+    latestSnapshot: '12 条客诉工单全部回填处置结果，闭环归档已完成',
     exceptionReason: '无',
     successRate: 99.8,
-    readRate: 100,
     pushCount: 62,
     successPushCount: 62,
-    unreadCount: 0,
     timeoutCount: 0,
     exceptionCount: 0,
     completedCount: 18,
@@ -349,7 +418,18 @@ const initialMonitorTasks: ItrMonitorTask[] = [
         time: '2026-04-27 11:12',
         operator: '系统',
         action: '归档闭环结果',
-        result: '归档完成并同步至消息阅读看板'
+        result: '归档完成并同步至处置结果看板'
+      }
+    ],
+    pushRecords: [
+      {
+        id: '91004-push-1',
+        time: '2026-04-27 11:11',
+        channel: 'portal',
+        receiver: '客户运营组',
+        content: '12 条客诉工单处置结果已归档，可查看闭环回检摘要。',
+        status: 'success',
+        event: '闭环归档通知'
       }
     ]
   },
@@ -374,10 +454,8 @@ const initialMonitorTasks: ItrMonitorTask[] = [
     latestSnapshot: '今日推送已取消，等待调整收件人范围后恢复',
     exceptionReason: '无',
     successRate: 96.2,
-    readRate: 88,
     pushCount: 39,
     successPushCount: 37,
-    unreadCount: 2,
     timeoutCount: 0,
     exceptionCount: 0,
     completedCount: 13,
@@ -403,6 +481,17 @@ const initialMonitorTasks: ItrMonitorTask[] = [
         action: '暂停任务',
         result: '待驾驶舱收件人名单确认后恢复执行'
       }
+    ],
+    pushRecords: [
+      {
+        id: '91005-push-1',
+        time: '2026-04-27 08:30',
+        channel: 'mail',
+        receiver: '经营管理邮箱组',
+        content: '经营快报推送已暂停，本日不再自动发送驾驶舱摘要。',
+        status: 'sending',
+        event: '暂停前推送确认'
+      }
     ]
   }
 ];
@@ -414,7 +503,8 @@ function cloneMonitorTask(task: ItrMonitorTask): ItrMonitorTask {
     tags: [...task.tags],
     logs: task.logs.map((item) => ({ ...item })),
     reasons: [...task.reasons],
-    records: task.records.map((item) => ({ ...item }))
+    records: task.records.map((item) => ({ ...item })),
+    pushRecords: task.pushRecords.map((item) => ({ ...item }))
   };
 }
 
@@ -422,6 +512,8 @@ const monitorTasks = ref<ItrMonitorTask[]>(initialMonitorTasks.map(cloneMonitorT
 const activeFilter = ref<TaskFilter>('all');
 const activeTaskId = ref<number | null>(monitorTasks.value[0]?.id ?? null);
 const drawerOpen = ref(false);
+const pushRecordModalOpen = ref(false);
+const pushRecordTaskId = ref<number | null>(null);
 const activeLane = ref<MonitorState>('running');
 const detailTab = ref<'data' | 'logs' | 'records'>('data');
 const taskPage = ref(1);
@@ -483,6 +575,15 @@ watch(
 );
 
 const activeTask = computed(() => monitorTasks.value.find((item) => item.id === activeTaskId.value) ?? null);
+const activePushRecordTask = computed(() =>
+  monitorTasks.value.find((item) => item.id === pushRecordTaskId.value) ?? activeTask.value
+);
+const pushRecordRows = computed(() => activePushRecordTask.value?.pushRecords ?? []);
+const pushRecordSummary = computed(() => ({
+  total: pushRecordRows.value.length,
+  success: pushRecordRows.value.filter((item) => item.status === 'success').length,
+  fail: pushRecordRows.value.filter((item) => item.status === 'fail').length
+}));
 
 const liveExecutionCount = computed(() =>
   monitorTasks.value
@@ -492,11 +593,9 @@ const liveExecutionCount = computed(() =>
 
 const totalPushCount = computed(() => monitorTasks.value.reduce((sum, item) => sum + item.pushCount, 0));
 const totalSuccessPushCount = computed(() => monitorTasks.value.reduce((sum, item) => sum + item.successPushCount, 0));
-const totalUnreadCount = computed(() => monitorTasks.value.reduce((sum, item) => sum + item.unreadCount, 0));
 const totalPausedCount = computed(() => monitorTasks.value.filter((item) => item.controlState === 'paused').length);
 const runningTaskCount = computed(() => monitorTasks.value.filter((item) => matchesLane(item, 'running')).length);
 const abnormalTaskCount = computed(() => monitorTasks.value.filter((item) => matchesLane(item, 'abnormal')).length);
-const timeoutTaskCount = computed(() => monitorTasks.value.filter((item) => matchesLane(item, 'timeout')).length);
 const completedTaskCount = computed(() => monitorTasks.value.filter((item) => matchesLane(item, 'completed')).length);
 
 const pushSuccessRate = computed(() => {
@@ -505,14 +604,6 @@ const pushSuccessRate = computed(() => {
   }
 
   return (totalSuccessPushCount.value / totalPushCount.value) * 100;
-});
-
-const messageReadRate = computed(() => {
-  if (!totalPushCount.value) {
-    return 100;
-  }
-
-  return ((totalPushCount.value - totalUnreadCount.value) / totalPushCount.value) * 100;
 });
 
 const overviewCards = computed(() => [
@@ -533,59 +624,6 @@ const overviewCards = computed(() => [
     value: `${abnormalTaskCount.value}`,
     note: '优先跟进失败链路与异常原因',
     tone: 'red'
-  },
-  {
-    label: '消息阅读完成率',
-    value: `${messageReadRate.value.toFixed(1)}%`,
-    note: `${totalUnreadCount.value} 条消息待阅读`,
-    tone: 'gold'
-  },
-  {
-    label: '已超时任务',
-    value: `${timeoutTaskCount.value}`,
-    note: '需跟进处置记录与催办结果',
-    tone: 'orange'
-  },
-  {
-    label: '已暂停任务',
-    value: `${totalPausedCount.value}`,
-    note: '暂停任务不计入实时执行实例',
-    tone: 'slate'
-  }
-]);
-
-const laneCards = computed(() => [
-  {
-    lane: 'running' as const,
-    title: '运行中',
-    description: '查看实时执行日志、当前调度阶段与最新链路状态',
-    count: runningTaskCount.value,
-    metric: `${liveExecutionCount.value} 个执行实例`,
-    tone: 'blue'
-  },
-  {
-    lane: 'abnormal' as const,
-    title: '异常',
-    description: '查看失败步骤、异常原因和人工处置记录',
-    count: abnormalTaskCount.value,
-    metric: `${monitorTasks.value.reduce((sum, item) => sum + item.exceptionCount, 0)} 条异常事件`,
-    tone: 'red'
-  },
-  {
-    lane: 'timeout' as const,
-    title: '已超时',
-    description: '查看超时任务、催办进展和待闭环工单',
-    count: timeoutTaskCount.value,
-    metric: `${monitorTasks.value.reduce((sum, item) => sum + item.timeoutCount, 0)} 条超时事项`,
-    tone: 'orange'
-  },
-  {
-    lane: 'completed' as const,
-    title: '已完成',
-    description: '查看成功闭环结果、消息阅读率与归档留痕',
-    count: completedTaskCount.value,
-    metric: `${monitorTasks.value.reduce((sum, item) => sum + item.completedCount, 0)} 条已完成记录`,
-    tone: 'emerald'
   }
 ]);
 
@@ -595,7 +633,6 @@ const filterTabs = computed(() => [
   { label: '全部任务', value: 'all' as const, count: monitorTasks.value.length },
   { label: '运行中', value: 'running' as const, count: runningTaskCount.value },
   { label: '异常', value: 'abnormal' as const, count: abnormalTaskCount.value },
-  { label: '已超时', value: 'timeout' as const, count: timeoutTaskCount.value },
   { label: '已完成', value: 'completed' as const, count: completedTaskCount.value }
 ]);
 
@@ -607,12 +644,10 @@ const healthSummary = computed(() => {
   }
 
   return [
-    { label: '模板配置', value: task.templateName, note: task.taskType },
-    { label: '数据集', value: task.datasetName, note: task.triggerSummary },
     { label: '渠道', value: `${task.channels.length} 个`, note: task.channels.join(' / ') },
-    { label: '值班组', value: task.dutyGroup, note: `责任人：${task.owner}` },
+    { label: '责任人', value: task.owner },
     { label: '推送成功率', value: `${task.successRate.toFixed(1)}%`, note: `${task.successPushCount}/${task.pushCount} 成功` },
-    { label: '阅读完成率', value: `${task.readRate}%`, note: `${task.unreadCount} 条未读消息` }
+    { label: '执行实例', value: `${task.runningInstances} 个`, note: task.currentPhase }
   ];
 });
 
@@ -624,17 +659,30 @@ function handleTaskPageChange(page: number) {
   taskPage.value = page;
 }
 
-function openLaneDrawer(lane: MonitorState) {
-  activeLane.value = lane;
-  drawerOpen.value = true;
-}
-
 function viewTaskConfig(taskId: number) {
   activeTaskId.value = taskId;
   void router.push({
     name: 'tasks',
     query: { taskId: String(taskId) }
   });
+}
+
+function openPushRecords(taskId: number) {
+  activeTaskId.value = taskId;
+  pushRecordTaskId.value = taskId;
+  pushRecordModalOpen.value = true;
+}
+
+function getPushChannelLabel(channel: PushRecordItem['channel']) {
+  return pushChannelLabels[channel];
+}
+
+function getPushStatusLabel(status: PushRecordItem['status']) {
+  return pushStatusLabels[status];
+}
+
+function getPushStatusColor(status: PushRecordItem['status']) {
+  return pushStatusColors[status];
 }
 
 function pushTaskLog(task: ItrMonitorTask, item: TaskLogItem) {
@@ -680,64 +728,6 @@ function manualTrigger(taskId: number) {
   message.success(`${task.taskName} 已手动触发执行`);
 }
 
-function toggleExecution(taskId: number) {
-  const task = monitorTasks.value.find((item) => item.id === taskId);
-
-  if (!task) {
-    return;
-  }
-
-  if (task.controlState === 'active') {
-    task.controlState = 'paused';
-    task.runningInstances = 0;
-    task.nextTriggerTime = '等待人工恢复';
-    task.currentPhase = '任务已暂停，自动调度停止';
-    task.actionHint = '暂停后不会继续自动调度，可随时恢复执行。';
-
-    pushTaskLog(task, {
-      id: `${task.id}-pause-${task.logs.length + 1}`,
-      time: '2026-04-27 16:20',
-      title: '任务已暂停',
-      detail: '自动调度已停止，后续仅支持人工恢复或手动触发。',
-      level: 'warn'
-    });
-
-    pushTaskRecord(task, {
-      id: `${task.id}-pause-record-${task.records.length + 1}`,
-      time: '2026-04-27 16:20',
-      operator: '监控值班员',
-      action: '暂停任务',
-      result: '任务已从自动执行队列中摘除'
-    });
-
-    message.success(`${task.taskName} 已暂停`);
-    return;
-  }
-
-  task.controlState = 'active';
-  task.runningInstances = task.state === 'running' ? Math.max(1, task.runningInstances) : 0;
-  task.nextTriggerTime = '2026-04-27 16:35';
-  task.currentPhase = task.state === 'running' ? '已恢复自动调度，等待下一次执行' : task.currentPhase;
-  task.actionHint = '任务已恢复自动执行，可继续跟踪下一次调度结果。';
-
-  pushTaskLog(task, {
-    id: `${task.id}-resume-${task.logs.length + 1}`,
-    time: '2026-04-27 16:22',
-    title: '任务已恢复',
-    detail: '自动调度重新启用，系统会继续按规则触发任务。',
-    level: 'success'
-  });
-
-  pushTaskRecord(task, {
-    id: `${task.id}-resume-record-${task.records.length + 1}`,
-    time: '2026-04-27 16:22',
-    operator: '监控值班员',
-    action: '恢复任务',
-    result: '任务重新加入自动调度队列'
-  });
-
-  message.success(`${task.taskName} 已恢复`);
-}
 </script>
 
 <template>
@@ -747,7 +737,7 @@ function toggleExecution(taskId: number) {
         <span class="hero-panel__eyebrow">ITR 任务监控工作台</span>
         <h2>围绕任务运行状态做实时监控、异常跟踪和处置闭环。</h2>
         <p>
-          当前页面聚焦实时任务执行数量、推送成功率、异常任务数量和消息阅读情况，
+          当前页面聚焦实时任务执行数量、推送成功率、异常任务数量和处置闭环情况，
           并支持对运行中、异常、已超时、已完成任务做更多查看、详情追踪和人工干预。
         </p>
       </div>
@@ -762,28 +752,19 @@ function toggleExecution(taskId: number) {
           <strong>{{ abnormalTaskCount + timeoutTaskCount }} 个重点任务</strong>
           <small>异常与超时任务优先跟进</small>
         </article>
-        <article>
-          <span>阅读待办</span>
-          <strong>{{ totalUnreadCount }} 条未读</strong>
-          <small>影响闭环推进与处置节奏</small>
-        </article>
       </div>
     </section> -->
 
     <section class="overview-grid">
-      <article
-        v-for="card in overviewCards"
-        :key="card.label"
-        class="overview-card"
-        :class="`overview-card--${card.tone}`"
-      >
+      <article v-for="card in overviewCards" :key="card.label" class="overview-card"
+        :class="`overview-card--${card.tone}`">
         <span>{{ card.label }}</span>
         <strong>{{ card.value }}</strong>
         <p>{{ card.note }}</p>
       </article>
     </section>
 
-    
+
 
     <section class="workspace-grid">
       <a-card :bordered="false" class="glass-card list-panel">
@@ -795,27 +776,16 @@ function toggleExecution(taskId: number) {
         </template>
 
         <div class="filter-tabs">
-          <button
-            v-for="tab in filterTabs"
-            :key="tab.value"
-            type="button"
-            class="filter-tab"
-            :class="{ 'is-active': activeFilter === tab.value }"
-            @click="activeFilter = tab.value"
-          >
+          <button v-for="tab in filterTabs" :key="tab.value" type="button" class="filter-tab"
+            :class="{ 'is-active': activeFilter === tab.value }" @click="activeFilter = tab.value">
             <span>{{ tab.label }}</span>
             <strong>{{ tab.count }}</strong>
           </button>
         </div>
 
         <div class="task-list">
-          <article
-            v-for="task in pagedTasks"
-            :key="task.id"
-            class="task-card"
-            :class="{ 'is-active': activeTaskId === task.id }"
-            @click="selectTask(task.id)"
-          >
+          <article v-for="task in pagedTasks" :key="task.id" class="task-card"
+            :class="{ 'is-active': activeTaskId === task.id }" @click="selectTask(task.id)">
             <div class="task-card__head">
               <div>
                 <span>{{ task.taskCode }}</span>
@@ -841,10 +811,6 @@ function toggleExecution(taskId: number) {
                 <strong>{{ task.lastTriggerTime }}</strong>
               </div>
               <div>
-                <span>消息阅读</span>
-                <strong>{{ task.readRate }}%</strong>
-              </div>
-              <div>
                 <span>推送成功率</span>
                 <strong>{{ task.successRate.toFixed(1) }}%</strong>
               </div>
@@ -857,6 +823,7 @@ function toggleExecution(taskId: number) {
               <div class="task-card__actions">
                 <a-button type="link" @click.stop="selectTask(task.id)">查看详情</a-button>
                 <a-button type="link" @click.stop="manualTrigger(task.id)">手动触发</a-button>
+                <a-button type="link" @click.stop="openPushRecords(task.id)">推送记录</a-button>
               </div>
             </div>
           </article>
@@ -868,14 +835,8 @@ function toggleExecution(taskId: number) {
           <span class="task-pagination__total">
             共 {{ filteredTasks.length }} 个任务，第 {{ taskPage }}/{{ taskTotalPages }} 页
           </span>
-          <a-pagination
-            :current="taskPage"
-            :page-size="taskPageSize"
-            :total="filteredTasks.length"
-            size="small"
-            :show-size-changer="false"
-            @change="handleTaskPageChange"
-          />
+          <a-pagination :current="taskPage" :page-size="taskPageSize" :total="filteredTasks.length" size="small"
+            :show-size-changer="false" @change="handleTaskPageChange" />
         </div>
       </a-card>
 
@@ -897,20 +858,13 @@ function toggleExecution(taskId: number) {
           </div>
         </template>
 
-        <a-alert
-          v-if="activeTask.state === 'abnormal' || activeTask.state === 'timeout'"
-          show-icon
-          type="warning"
-          :message="activeTask.exceptionReason"
-          class="detail-alert"
-        />
+        <a-alert v-if="activeTask.state === 'abnormal'" show-icon type="warning" :message="activeTask.exceptionReason"
+          class="detail-alert" />
 
         <div class="detail-actions">
           <a-button type="primary" @click="manualTrigger(activeTask.id)">手动触发执行</a-button>
-          <a-button @click="toggleExecution(activeTask.id)">
-            {{ activeTask.controlState === 'active' ? '暂停任务' : '恢复任务' }}
-          </a-button>
           <a-button @click="viewTaskConfig(activeTask.id)">查看任务配置</a-button>
+          <a-button @click="openPushRecords(activeTask.id)">推送记录</a-button>
         </div>
 
         <div class="detail-metrics">
@@ -952,14 +906,8 @@ function toggleExecution(taskId: number) {
                     <span>推送成功率</span>
                     <strong>{{ activeTask.successRate.toFixed(1) }}%</strong>
                   </div>
-                  <a-progress :percent="Number(activeTask.successRate.toFixed(1))" :show-info="false" stroke-color="#176BF8" />
-                </div>
-                <div>
-                  <div class="progress-stack__label">
-                    <span>消息阅读完成率</span>
-                    <strong>{{ activeTask.readRate }}%</strong>
-                  </div>
-                  <a-progress :percent="activeTask.readRate" :show-info="false" stroke-color="#00B87A" />
+                  <a-progress :percent="Number(activeTask.successRate.toFixed(1))" :show-info="false"
+                    stroke-color="#176BF8" />
                 </div>
               </div>
               <p class="section-tip">{{ activeTask.actionHint }}</p>
@@ -1012,12 +960,7 @@ function toggleExecution(taskId: number) {
       </a-card>
     </section>
 
-    <a-drawer
-      v-model:open="drawerOpen"
-      :title="`${stateLabels[activeLane]}任务 · 更多查看`"
-      width="540"
-      placement="right"
-    >
+    <a-drawer v-model:open="drawerOpen" :title="`${stateLabels[activeLane]}任务 · 更多查看`" width="540" placement="right">
       <div class="drawer-caption">
         <strong>{{ drawerTasks.length }} 个任务命中当前状态</strong>
         <p>{{ stateDescriptions[activeLane] }}</p>
@@ -1057,15 +1000,54 @@ function toggleExecution(taskId: number) {
           <div class="drawer-task__actions">
             <a-button type="link" @click="selectTask(task.id); drawerOpen = false">查看详情</a-button>
             <a-button type="link" @click="manualTrigger(task.id)">手动触发</a-button>
-            <a-button type="link" @click="toggleExecution(task.id)">
-              {{ task.controlState === 'active' ? '暂停' : '恢复' }}
-            </a-button>
+            <a-button type="link" @click="openPushRecords(task.id); drawerOpen = false">推送记录</a-button>
           </div>
         </article>
 
         <a-empty v-if="!drawerTasks.length" description="当前状态下暂无任务" />
       </div>
     </a-drawer>
+
+    <a-modal
+      v-model:open="pushRecordModalOpen"
+      :title="`${activePushRecordTask?.taskName ?? '任务'} · 推送记录`"
+      width="860px"
+      :footer="null"
+    >
+      <div class="push-record-summary" v-if="activePushRecordTask">
+        <article>
+          <span>推送总数</span>
+          <strong>{{ pushRecordSummary.total }}</strong>
+        </article>
+        <article>
+          <span>成功数</span>
+          <strong>{{ pushRecordSummary.success }}</strong>
+        </article>
+        <article>
+          <span>失败数</span>
+          <strong>{{ pushRecordSummary.fail }}</strong>
+        </article>
+      </div>
+
+      <a-table :data-source="pushRecordRows" :pagination="{ pageSize: 5 }" row-key="id" :scroll="{ x: 780 }">
+        <a-table-column title="推送时间" data-index="time" key="time" :width="160" />
+        <a-table-column title="渠道" key="channel" :width="110">
+          <template #default="{ record }">
+            <a-tag color="blue">{{ getPushChannelLabel(record.channel) }}</a-tag>
+          </template>
+        </a-table-column>
+        <a-table-column title="推送对象" data-index="receiver" key="receiver" :width="150" />
+        <a-table-column title="推送事件" data-index="event" key="event" :width="140" />
+        <a-table-column title="消息内容" data-index="content" key="content" :width="260" />
+        <a-table-column title="状态" key="status" :width="100">
+          <template #default="{ record }">
+            <a-tag :color="getPushStatusColor(record.status)">
+              {{ getPushStatusLabel(record.status) }}
+            </a-tag>
+          </template>
+        </a-table-column>
+      </a-table>
+    </a-modal>
   </div>
 </template>
 
@@ -1205,7 +1187,7 @@ function toggleExecution(taskId: number) {
 }
 
 .overview-grid {
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .overview-card {
@@ -1334,7 +1316,7 @@ function toggleExecution(taskId: number) {
 }
 
 .filter-tabs {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   margin-bottom: 18px;
 }
 
@@ -1558,6 +1540,32 @@ function toggleExecution(taskId: number) {
   margin: 12px 0;
 }
 
+.push-record-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.push-record-summary article {
+  padding: 14px 16px;
+  border: 1px solid var(--panel-border);
+  border-radius: 16px;
+  background: linear-gradient(160deg, #f8fbff, #ffffff);
+}
+
+.push-record-summary span {
+  color: var(--text-color);
+  font-size: 12px;
+}
+
+.push-record-summary strong {
+  display: block;
+  margin-top: 6px;
+  color: var(--title-color);
+  font-size: 22px;
+}
+
 .state-pill,
 .control-pill,
 .log-pill {
@@ -1578,11 +1586,6 @@ function toggleExecution(taskId: number) {
 .state-pill--abnormal {
   background: rgba(255, 77, 79, 0.12);
   color: #ff4d4f;
-}
-
-.state-pill--timeout {
-  background: rgba(250, 173, 20, 0.14);
-  color: #ff9100;
 }
 
 .state-pill--completed {
@@ -1627,6 +1630,7 @@ function toggleExecution(taskId: number) {
 }
 
 @media (max-width: 1240px) {
+
   .hero-panel,
   .dashboard-grid,
   .workspace-grid {
@@ -1639,6 +1643,7 @@ function toggleExecution(taskId: number) {
 }
 
 @media (max-width: 820px) {
+
   .overview-grid,
   .filter-tabs,
   .task-card__meta,
